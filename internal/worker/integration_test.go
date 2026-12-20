@@ -13,10 +13,11 @@ import (
 const goImage = "docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f"
 
 func fixture() (snapshot, Job) {
-	return snapshot{
+	base := snapshot{
 		"go.mod":  []byte("module example.org/library\n\ngo 1.25\n"),
 		"size.go": []byte("package library\nfunc Size(s string) int { return len(s)+1 }\n"),
-	}, Job{
+	}
+	job := Job{
 		ID: "demo", SourceSHA: strings.Repeat("1", 40), Digest: "sha256:" + strings.Repeat("2", 64),
 		RepoID: 42, Image: goImage, Regression: "TestSize",
 		Files: map[string][]byte{
@@ -33,6 +34,7 @@ func TestIsolation(t *testing.T) {
 `),
 		},
 	}
+	return base, job
 }
 
 func TestDockerRegression(t *testing.T) {

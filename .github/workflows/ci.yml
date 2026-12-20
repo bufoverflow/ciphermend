@@ -19,7 +19,10 @@ jobs:
           go-version: '1.25.x'
           cache: false
       - run: go mod verify
-      - run: test -z "$(gofmt -l cmd internal examples)"
+      - name: Check formatting
+        run: |
+          gofmt -d cmd internal examples
+          test -z "$(gofmt -l cmd internal examples)"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - run: go test -C examples/interop ./...
