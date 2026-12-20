@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ciphermend"
+  short_description: "Find weak cryptography and prepare tested repair PRs"

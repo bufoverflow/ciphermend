@@ -1,0 +1,173 @@
+# Connect Ciphermend to GitHub.com
+
+Start with one test repository that contains no sensitive data. Keep `publish` off until you verify the first review and audit the repository’s CI.
+The App reads a full source snapshot. A scope exclusion affects the scan. The validator still receives the full snapshot.
+With `publish: false`, the controller can still run validation, dispatch Actions and contact configured services.
+
+## 1. Register the App
+
+1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under the account that operates the controller. Use **Ciphermend** as the App name if available. The controller uses the registered App's bot identity.
+2. Set the webhook URL to `https://controller.example.org/v1/github/webhooks`. Replace the example host with your HTTPS endpoint.
+3. Generate a random webhook secret of at least 24 bytes. Set the same value in `CIPHERMEND_WEBHOOK_SECRET` on the controller.
+4. Record the numeric App ID in `app_id`. [Generate a private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps) for the App.
+5. Mount the RSA PEM file where only the controller can read it. Pass its path through `-key-file`.
+
+Keep the App key, webhook secret and controller database outside all checkouts and runners.
+Keep TLS verification on. Configure the reverse proxy to preserve the request body and the GitHub headers.
+The controller [verifies the signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) on the original bytes before it parses JSON.
+
+### Repository permissions
+
+Choose the minimum [GitHub App permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps) for the enabled features.
+
+| Permission | Level | Purpose |
+| --- | --- | --- |
+| Metadata | Read | Check the repository ID, full name and default branch. |
+| Contents | Read | Fetch source for a pilot with publication off. |
+| Contents | Read and write | Replace the read grant when the App publishes branches. |
+| Pull requests | Read and write | Create and maintain PRs, add scope labels and change draft status. |
+| Checks | Read and write | Report reviews and validation results. |
+| Actions | Read and write | Dispatch the caller for the Actions backend only. |
+| Dependabot alerts | Read, optional | Receive repository alert events. |
+| Repository security advisories | Read, optional | Receive repository advisory events. |
+
+For a pilot without publication, omit Checks and Pull requests write access.
+Use Pull requests read access if you subscribe to PR events during the pilot.
+Leave Workflows, Secrets, Administration, Deployments and branch protection bypass off.
+The controller requests [installation tokens](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app) for one numeric repository ID and the permissions for each operation.
+
+### Webhook events
+
+Select the events that correspond to your permissions. GitHub documents their names and payloads in the [webhook reference](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
+
+| Event | Controller behavior |
+| --- | --- |
+| `installation`, `installation_repositories` | GitHub sends these automatically. The controller handles suspension, removal and changes to repository access. |
+| `repository` | Deletion, archive, rename or transfer disables the grant. Review the installation and repository identity before you resume. |
+| `push` | A push to the default branch queues a review. |
+| `pull_request` | Closure, reopening or a human update to a managed branch queues reconciliation. |
+| `security_advisory` | A global advisory can queue every enrolled repository with advisory reviews on. |
+| `dependabot_alert`, `repository_advisory` | Optional repository events queue an advisory review for the affected grant. |
+
+Advisory events trigger a fresh scan. Configure the advisory source separately. A remote OSV query can disclose module names and versions.
+For restricted code, review these transfers before enrollment. Use an approved local catalog if necessary.
+
+## 2. Enroll one repository
+
+1. [Install the App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app) on the selected repository.
+2. Copy the [controller example](examples/controller.json) to a private settings file. Set `app_id` to the numeric App ID.
+3. Replace the example grant under `repositories` with the values from the installation delivery. Use the field map below.
+4. Set the environment variable named in `api_token_env` to a unique random value of at least 24 bytes.
+5. Merge the [repository configuration](examples/ciphermend.yml) at `.github/ciphermend.yml` on the default branch. Match the grant’s profile and backend. Keep `budget.monthly_usd` within the authorized ceiling.
+
+| Grant field | Value |
+| --- | --- |
+| `installation_id` | Numeric `installation.id` |
+| `id` | Numeric ID of the selected repository |
+| `name` | The repository’s `full_name` in `owner/repository` form |
+| `api_token_env` | Name of the variable that holds the controller API token for this repository |
+
+The example grant enables hosted validation and disables publication.
+For this pilot, set `model.profile` to `offline` and `budget.monthly_usd` to `'0.00'` in the repository configuration.
+The example still queries `api.osv.dev`. To use a local catalog, replace `osv_url` with `catalog_file`.
+
+The bearer token grants access to the repository report, review requests and suppressions. Keep it separate from GitHub credentials.
+
+Both backends use the same validator image. For hosted validation, preload the image on the worker host.
+The Docker engine must enforce cgroup v2 limits of two CPUs, 2 GiB of memory and 256 processes.
+The validator runs offline. Supply the approved dependency graphs in `/opt/proxy` inside the image.
+The [example build](examples/build-proxy.sh) covers a small fixture. The stock Go image lacks the project’s dependency cache.
+If you only use hosted validation, skip to step 4.
+
+## 3. Install the Actions caller if needed
+
+The operator supplies one reusable workflow for all enrolled Actions repositories. Each adopting repository supplies its own caller.
+Protect both default branches and review changes to either workflow.
+
+1. Set `public_url` to the HTTPS origin of the controller, with no path or trailing slash.
+2. Set `CIPHERMEND_URL` to that origin in the [reusable workflow](../.github/workflows/worker.yml).
+3. Set `CIPHERMEND_IMAGE` to the same digest-pinned image as the controller’s `image` field. Allow the runner to pull it.
+4. Commit the reviewed workflow and the supervisor source together in the operator repository. Record the full 40-character commit SHA.
+5. Set `workflow_ref` to `OWNER/REPO/.github/workflows/worker.yml@SHA` with the actual owner, repository and SHA.
+6. Copy the [caller](examples/worker.yml) to `.github/workflows/ciphermend.yml` in the adopting repository. Replace the entire `uses` value with that exact `workflow_ref`.
+7. Keep `id-token: write` for the caller and reusable workflow. Merge the caller on the default branch.
+8. Enable `allow_actions` on the grant. Set `execution.backend` to `github-actions` in the repository configuration.
+
+The reusable workflow builds its supervisor from [its own commit](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#example-usage-of-job-context-workflow-identity).
+Use an operator repository with public read access when possible.
+The visibility of the **operator repository** determines whether the fetch needs a token.
+
+For a private operator repository, complete these steps before you merge the caller.
+
+1. Allow the caller under [GitHub’s workflow access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).
+2. Grant access only to repositories whose maintainers you trust with the operator source.
+3. Create a [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) with Contents read access only to the operator repository.
+4. Store it as the [Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) `OPERATOR_READ_TOKEN` in the caller repository.
+5. Uncomment the two `secrets` lines in the caller example. Pass only this secret. Do not use `secrets: inherit`.
+
+The reusable workflow exposes this token only to its Git fetch step.
+Anyone who can change the caller workflow could use that credential to read the operator repository.
+
+The controller calls [workflow dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) on the default branch with one opaque `job_id`.
+The pinned REST version `2026-03-10` must return HTTP 200 and `workflow_run_id`.
+The controller checks the [OIDC identity](https://docs.github.com/en/actions/reference/security/oidc) against that run, the repository, both workflows and the exact source commit.
+It accepts the first attempt on a GitHub-hosted runner. A manual dispatch or rerun cannot claim the job.
+The verifier expects GitHub’s default branch subject. Custom OIDC subjects can cause `identity_rejected`.
+The reusable job has a 22-minute limit. The controller waits up to 25 minutes for its result.
+
+Expose these routes to the runner through HTTPS. Keep bearer tokens and request bodies out of proxy logs.
+
+| Method and route | Function |
+| --- | --- |
+| `POST /v1/worker-sessions/exchange` | Exchange the GitHub identity for a single job token. |
+| `GET /v1/jobs/{job}/source` | Download the controller snapshot with the job token. |
+| `POST /v1/jobs/{job}/results` | Return one result for that job. |
+
+## 4. Verify the pilot
+
+1. Start the controller with your settings file. Startup queues a review for each active grant.
+2. Check `GET /v1/repositories/{id}/status` with the grant’s bearer token. Compare `repository.source_sha` with the default branch commit.
+3. Inspect coverage and failures. If you use Actions, test a known candidate that requires validation.
+4. Check the App’s recent webhook deliveries. A valid delivery returns HTTP 202. [Redeliver failed requests](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks) after you fix the cause.
+
+The controller accepts webhook bodies up to 10 MiB. HTTP 401 indicates a signature problem.
+HTTP 409 means the same delivery ID carried a different event type or payload.
+Repeated identical deliveries with the same ID do not queue duplicate work.
+
+## 5. Audit CI before you enable publication
+
+**Warning** — The App pushes branches into the repository itself. [App tokens can trigger workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) before a maintainer reviews the changes.
+
+- Audit both `push` and `pull_request` workflows. Treat candidate code and dependencies as untrusted, even in draft PRs.
+- Keep sensitive findings out of public proposals. A draft exposes the branch and its diff to everyone with repository access.
+- Give ordinary test jobs only the permissions they need. Keep credentials, privileged runners and deployment environments out of these jobs.
+- Keep privileged `pull_request_target` and `workflow_run` jobs separate from untrusted code and artifacts. Follow [GitHub’s secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+- Keep deployment and release workflows on trusted refs. Pin actions and [reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) to full commit SHAs.
+
+After the audit, grant the publication permissions and set `publish` to `true`. Restart the controller.
+To pause new PRs while the App maintains existing work, set `pull_requests.open_limit` to zero. The default limit counts five open App PRs, including drafts.
+
+### What maintainers will see
+
+The App opens drafts from `ciphermend/<digest>`. The title and label identify `integration` or `core-library` repairs.
+Write maintainer notes outside the marked section. The App replaces that section with current evidence and release notes.
+The App associates matching Dependabot or Renovate Go upgrades and leaves their branches and PRs untouched.
+
+The App uses [conditional ref updates](https://docs.github.com/en/graphql/reference/git#updaterefs) to replace only the recorded branch head.
+A human commit stops automatic replacement. Close an unmerged App PR to dismiss that repair target. Reopen it to resume review.
+
+`Ciphermend` reports the overall review. `Ciphermend / validation` applies to the candidate SHA.
+The App checks the head before and after promotion. If it detects a race, it attempts to restore draft status and cancel the check.
+A merge can still win that race. The App leaves the repository’s merge rules unchanged.
+
+The controller does not validate [merge groups](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group).
+Keep merge queue checks in CI that tests the actual group SHA. The App never merges, tags, publishes or deploys a release.
+
+## Current limits
+
+| Stage | Supported input |
+| --- | --- |
+| GitHub source | Up to 20,000 Git tree entries, 16 MiB per file, 64 MiB compressed and 256 MiB expanded. Links, submodules or archive content that differs from Git stop the review. |
+| Repository configuration | One YAML document up to 64 KiB. |
+| Validation | One root Go module on Linux amd64 with cgo off. Up to 20,000 files, 8 MiB each and 64 MiB total. Nested modules, workspaces and vendored trees stop validation. |
+| Publication | Up to 100 UTF-8 file additions or replacements and 4 MiB total. The publisher rejects deletions and changes under `.github`. |

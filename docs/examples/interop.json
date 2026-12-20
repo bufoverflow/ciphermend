@@ -1,0 +1,17 @@
+[
+  {
+    "id": "interop-hmac-sha256-raw-tag",
+    "title": "Return the raw HMAC-SHA-256 tag from RawTag",
+    "scope": "core-library",
+    "mechanism": "implementation-repair",
+    "path": "tag.go",
+    "original_sha256": "ed27700d10cafc5572f4a9f7d3ac17ed6ca685e2b1d74ff4d3a5802984b8f074",
+    "replacement": "// Package interop implements a small message authentication API.\npackage interop\n\nimport (\n\t\"crypto/hmac\"\n\t\"crypto/sha256\"\n)\n\n// RawTag returns the 32-byte HMAC-SHA-256 tag for message.\nfunc RawTag(key, message []byte) []byte {\n\tmac := hmac.New(sha256.New, key)\n\tmac.Write(message)\n\treturn mac.Sum(nil)\n}\n",
+    "test_path": "rfc4231_test.go",
+    "test": "package interop\n\nimport (\n\t\"bytes\"\n\t\"encoding/hex\"\n\t\"testing\"\n)\n\nfunc TestRFC4231Case1(t *testing.T) {\n\t// RFC 4231 section 4.2 prints the expected bytes as hexadecimal.\n\twant, err := hex.DecodeString(\"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tkey := bytes.Repeat([]byte{0x0b}, 20)\n\tgot := RawTag(key, []byte(\"Hi There\"))\n\tif len(got) != len(want) {\n\t\tt.Fatalf(\"RawTag returned %d bytes, want %d\", len(got), len(want))\n\t}\n\tif !bytes.Equal(got, want) {\n\t\tt.Fatal(\"RawTag differs from RFC 4231 test case 1\")\n\t}\n}\n",
+    "regression": "TestRFC4231Case1",
+    "basis": "The RawTag API promises 32 raw bytes. Compare its output byte for byte with HMAC-SHA-256 test case 1 in RFC 4231 section 4.2 (https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2).",
+    "compatibility": "RawTag now returns 32 binary bytes. Callers that relied on the previous 64 ASCII hex bytes must encode the tag explicitly before storing or sending it. Coordinate changes with readers of persisted tags.",
+    "recovery": "If compatibility tests fail, keep the earlier version deployed until affected callers have explicit encoding. Roll producers and readers back together to preserve the stored format."
+  }
+]

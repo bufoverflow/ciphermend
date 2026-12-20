@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ciphermend:config:v1",
+  "title": "Ciphermend repository configuration",
+  "description": "Structural schema for .github/ciphermend.yml. The Go controller enforces the runtime policy.",
+  "$comment": "The runtime applies documented defaults recursively after structural validation. JSON Schema default keywords are annotations and do not apply defaults. The runtime must validate cron expressions, timezone names, registered profile IDs, glob semantics, and expiration. Provider credentials and other secrets do not belong in this configuration.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "execution",
+    "model",
+    "budget"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "hosted",
+            "github-actions"
+          ],
+          "description": "Worker backend. The repository budget and review identity persist across backend changes. There is no default backend."
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile"
+      ],
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Nonempty profile ID from the deployment registry. The runtime must resolve this ID. Never put a provider credential here. There is no default model profile."
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monthly_usd"
+      ],
+      "properties": {
+        "monthly_usd": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Explicit monthly model-usage cap in USD, shared by hosted and Actions workers. Use a nonnegative decimal string with exactly two decimal places and no leading zeros. There is no default spend. The value 0.00 permits no paid model requests. Runner compute, Actions minutes, and storage sit outside this cap."
+        }
+      }
+    },
+    "reviews": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Omitted review fields use the documented runtime defaults. Code and advisory triggers remain independent of the deep-review schedule.",
+      "default": {
+        "deep": {
+          "enabled": true,
+          "cron": "0 9 * * 1",
+          "timezone": "UTC"
+        },
+        "on_push": true,
+        "on_advisory": true
+      },
+      "properties": {
+        "deep": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {
+            "enabled": true,
+            "cron": "0 9 * * 1",
+            "timezone": "UTC"
+          },
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "cron": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "default": "0 9 * * 1",
+              "description": "Five-field cron expression. The proposed default is Monday at 09:00 in the configured timezone. The runtime performs full cron semantic validation."
+            },
+            "timezone": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "default": "UTC",
+              "description": "IANA timezone name, or UTC. The runtime validates the name and resolves schedule occurrences. This schema does not validate timezone semantics."
+            }
+          }
+        },
+        "on_push": {
+          "type": "boolean",
+          "default": true,
+          "description": "Request review when a push changes relevant repository inputs."
+        },
+        "on_advisory": {
+          "type": "boolean",
+          "default": true,
+          "description": "Request review when an advisory changes relevant affected conditions."
+        }
+      }
+    },
+    "pull_requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "open_limit": 5,
+        "investigation_drafts": true,
+        "auto_promote": true
+      },
+      "properties": {
+        "open_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 5,
+          "description": "Maximum number of open bot PRs for this repository, including drafts. Zero disables new PR creation."
+        },
+        "investigation_drafts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow suspected findings to produce investigation drafts under the repository disclosure policy."
+        },
+        "auto_promote": {
+          "type": "boolean",
+          "default": true,
+          "description": "Promote a draft only after its independent evidence and relevant validation satisfy its recorded acceptance conditions. Promotion does not authorize merge or publication."
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "include": [
+          "**"
+        ],
+        "exclude": []
+      },
+      "properties": {
+        "include": {
+          "type": "array",
+          "default": [
+            "**"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Repository-relative inclusion globs. An empty array includes no paths. The runtime validates glob semantics."
+        },
+        "exclude": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Repository-relative exclusion globs, applied after inclusion. The runtime validates glob semantics."
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "profile": "auto"
+      },
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "default": "auto",
+          "description": "Registered validation profile ID, or auto to resolve a plan from detected adapters and required repair capabilities. The runtime reports unsupported coverage explicitly."
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional application resource thresholds. An omitted threshold imposes no corresponding application resource limit. These limits are separate from model spend and worker execution limits.",
+          "properties": {
+            "latency_regression_pct": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Maximum permitted latency regression, as a percentage of the validation baseline."
+            },
+            "peak_memory_regression_pct": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Maximum permitted peak-memory regression, as a percentage of the validation baseline."
+            },
+            "artifact_growth_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Maximum permitted artifact growth in bytes relative to the validation baseline."
+            }
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "mode": "prepare"
+      },
+      "properties": {
+        "mode": {
+          "type": "string",
+          "const": "prepare",
+          "default": "prepare",
+          "description": "Prepare release changes through the repository workflow. This mode does not authorize publication."
+        }
+      }
+    },
+    "ignore": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "finding_id"
+            ]
+          },
+          {
+            "required": [
+              "rule_id"
+            ]
+          }
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Exact finding identity. An ignore entry must target either a finding or a rule, never both."
+          },
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Exact rule identity. An ignore entry must target either a finding or a rule, never both."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Repository-specific reason for the ignore decision."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional RFC 3339 timestamp. The runtime validates the timestamp and stops applying this ignore at or after that instant. Without this field, the ignore has no automatic expiration. Enable date-time format checks in schema validators."
+          }
+        }
+      }
+    }
+  }
+}

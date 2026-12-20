@@ -1,0 +1,287 @@
+// Command ciphermend scans checkouts or runs the GitHub App controller.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/bufoverflow/ciphermend/internal/config"
+	"github.com/bufoverflow/ciphermend/internal/controller"
+	"github.com/bufoverflow/ciphermend/internal/forge"
+	"github.com/bufoverflow/ciphermend/internal/inventory"
+	"github.com/bufoverflow/ciphermend/internal/model"
+	"github.com/bufoverflow/ciphermend/internal/repair"
+	"github.com/bufoverflow/ciphermend/internal/worker"
+	bolt "go.etcd.io/bbolt"
+)
+
+const usage = `ciphermend <command> [flags]
+  scan       inventory a local checkout and plan reviewed repairs
+  validate   run planned repairs locally in an isolated Docker worker
+  serve      run the GitHub App controller
+  reconcile  settle a model operation from a verified usage receipt (offline)
+Use <command> -help for flags.`
+const standardImage = "docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f"
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := execute(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func execute(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	switch args[0] {
+	case "serve":
+		return serve(ctx, fs, args[1:])
+	case "reconcile":
+		return reconcile(fs, args[1:])
+	case "scan", "validate":
+		return local(ctx, fs, args[1:], out)
+	case "-h", "--help", "help":
+		_, e := fmt.Fprintln(out, usage)
+		return e
+	default:
+		return errors.New(usage)
+	}
+}
+
+type proposal struct {
+	Key     string         `json:"key"`
+	Finding string         `json:"finding"`
+	Related []string       `json:"related,omitempty"`
+	State   string         `json:"state"`
+	Release string         `json:"release_notes"`
+	Result  *worker.Result `json:"validation,omitempty"`
+}
+
+func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
+	root := fs.String("root", ".", "root of a clean checkout")
+	policy := fs.String("config", "", "path to repository YAML (defaults to all files)")
+	recipes := fs.String("recipes", "", "trusted JSON recipe bundle outside the checkout")
+	catalog := fs.String("catalog", "", "trusted OSV JSON array")
+	online := fs.Bool("osv", false, "query api.osv.dev for supported Go crypto packages")
+	format := fs.String("format", "json", "json or cbom (scan only)")
+	image := fs.String("image", standardImage, "preloaded digest-pinned Go image (validate only)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	validate := fs.Name() == "validate"
+	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && (*format != "cbom" || validate) {
+		return errors.New("invalid arguments, use -help")
+	}
+	c := config.Defaults()
+	if *policy != "" {
+		b, err := os.ReadFile(*policy)
+		if err != nil {
+			return err
+		}
+		c, err = config.Parse(b)
+		if err != nil {
+			return err
+		}
+		if validate && c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile {
+			return errors.New("validation profile unavailable")
+		}
+	}
+	opts := inventory.Options{Include: c.Includes}
+	if *online {
+		opts.OSVURL = "https://api.osv.dev"
+	}
+	if *catalog != "" {
+		b, err := os.ReadFile(*catalog)
+		if err != nil {
+			return err
+		}
+		opts.Catalog = b
+	}
+	var bundle []repair.Recipe
+	if *recipes != "" {
+		b, err := os.ReadFile(*recipes)
+		if err != nil {
+			return err
+		}
+		bundle, err = repair.Load(b)
+		if err != nil {
+			return err
+		}
+	}
+	report, err := inventory.Scan(ctx, *root, opts)
+	if err != nil {
+		return err
+	}
+	if *format == "cbom" {
+		data, err := inventory.CBOM(report)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(append(data, '\n'))
+		return err
+	}
+	candidates, err := repair.Plan(*root, c, &report, bundle)
+	if err != nil {
+		return err
+	}
+	plans := []proposal{}
+	failed := false
+	for _, p := range candidates {
+		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned"}
+		for _, f := range p.Related {
+			item.Related = append(item.Related, f.ID)
+		}
+		switch {
+		case p.Private:
+			item.State = "private_validation_required"
+		case p.Ignored(c, nil, time.Now()):
+			item.State = "suppressed"
+		case validate:
+			// The local identifier cannot authorize any GitHub mutation.
+			job := p.Job(1, repair.Digest(report)[:40], *image, c)
+			result, err := worker.Run(ctx, *root, job)
+			if err == nil && job.Module != "" {
+				if err = inventory.CheckTarget(ctx, opts, job.Module, job.Version); err != nil {
+					result.Passed = false
+					result.Summary = "Target advisory check failed"
+				}
+			}
+			if err != nil || !p.Verified(job, result) {
+				failed = true
+				item.State = "blocked"
+			} else {
+				item.State = "validated"
+			}
+			result.Files = nil
+			item.Result = &result
+		}
+		plans = append(plans, item)
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(struct {
+		Report inventory.Report `json:"inventory"`
+		Plans  []proposal       `json:"repairs"`
+	}{report, plans}); err != nil {
+		return err
+	}
+	if failed {
+		return errors.New("one or more repairs failed validation")
+	}
+	if validate && len(plans) == 0 {
+		return errors.New("no applicable repair")
+	}
+	return nil
+}
+
+func openDB(path string) (*bolt.DB, error) {
+	return bolt.Open(path, 0600, &bolt.Options{Timeout: 2 * time.Second})
+}
+func reconcile(fs *flag.FlagSet, args []string) error {
+	path := fs.String("db", "controller.db", "existing state database, server stopped")
+	id := fs.Int64("repo", 0, "numeric repository ID")
+	op := fs.String("operation", "", "model operation ID")
+	version := fs.Int64("version", 1, "monotonically increasing receipt version")
+	cost := fs.Int64("nanos", -1, "total confirmed nanodollars charged")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id <= 0 || *op == "" || *version <= 0 || *cost < 0 || fs.NArg() != 0 {
+		return errors.New("invalid receipt")
+	}
+	if _, err := os.Stat(*path); err != nil {
+		return err
+	}
+	db, err := openDB(*path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return (model.Ledger{DB: db}).Settle(*id, *op, *version, *cost, "")
+}
+func serve(ctx context.Context, fs *flag.FlagSet, args []string) error {
+	path := fs.String("db", "controller.db", "private durable database file")
+	addr := fs.String("listen", "127.0.0.1:8080", "listen behind an HTTPS proxy")
+	settings := fs.String("settings", "", "operator settings JSON file")
+	key := fs.String("key-file", "", "GitHub App PEM file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *settings == "" || *key == "" || fs.NArg() != 0 {
+		return errors.New("expected -settings and -key-file")
+	}
+	file, err := os.Open(*settings)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var c controller.Settings
+	d := json.NewDecoder(file)
+	d.DisallowUnknownFields()
+	if err := d.Decode(&c); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF || len(c.Grants) == 0 {
+		return errors.New("invalid settings or no repository grants")
+	}
+	pem, err := os.ReadFile(*key)
+	if err != nil {
+		return err
+	}
+	client, err := forge.New(c.AppID, pem, "")
+	if err != nil {
+		return err
+	}
+	db, err := openDB(*path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	s := controller.Service{C: c, DB: db, Secret: []byte(os.Getenv("CIPHERMEND_WEBHOOK_SECRET"))}
+	if err := s.Init(client); err != nil {
+		return err
+	}
+	api := http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		drain, end := context.WithTimeout(context.Background(), 15*time.Second)
+		defer end()
+		if api.Shutdown(drain) != nil {
+			_ = api.Close()
+		}
+		close(stopped)
+	}()
+	done := make(chan struct{})
+	go func() { defer close(done); s.Start(ctx) }()
+	slog.Info("starting controller", "listen", *addr, "repositories", len(c.Grants))
+	err = api.Serve(listener)
+	cancel()
+	<-stopped
+	<-done
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

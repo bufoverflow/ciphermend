@@ -1,0 +1,123 @@
+# Ciphermend
+
+Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance. It inventories crypto APIs, matches published advisories, and prepares pull requests with tests, build measurements and release notes.
+
+Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
+
+**Status** · Pilot implementation for GitHub.com. Go is the first end-to-end repair target. The CLI works without a GitHub installation, a model key, or a running service.
+
+[Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-developer-spec.md) · [Agent skill](skills/ciphermend/SKILL.md)
+
+## Try it locally
+
+Use Go 1.25 or later. Run these commands from the Ciphermend checkout.
+
+```sh
+go build -o bin/ciphermend ./cmd/ciphermend
+bin/ciphermend scan -root examples/interop -recipes docs/examples/interop.json
+bin/ciphermend scan -root examples/interop -format cbom
+```
+
+The [sample library](examples/interop) promises a 32-byte HMAC-SHA-256 tag but returns 64 hexadecimal characters. The first command after the build reports one planned core-library repair. The second emits a CycloneDX 1.7 cryptographic bill of materials. Neither command executes the scanned repository.
+
+To run the same repair in a disposable container, start Docker with Linux containers and cgroup v2 support, then run the following commands.
+
+```sh
+docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
+bin/ciphermend validate -root examples/interop \
+  -config examples/interop/.github/ciphermend.yml \
+  -recipes docs/examples/interop.json
+```
+
+Look for `"state": "validated"` and `"passed": true`. The worker adds the same [RFC 4231 regression](https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2) to the original and candidate snapshots. The original must fail that test. The candidate must pass it and the existing suite. The result includes six cold build samples and migration guidance. The checkout stays unchanged.
+
+**Use a clean checkout.** Local validation streams the whole working tree except `.git` to the isolated worker, including untracked files. Keep secrets, credentials, personal files, the service database and unrelated build outputs outside it. Scope filters select observations and edits. Tests still need the full snapshot.
+
+## Scan another repository
+
+```sh
+bin/ciphermend scan -root /path/to/checkout
+bin/ciphermend scan -root /path/to/checkout -osv
+bin/ciphermend scan -root /path/to/checkout -catalog /trusted/advisories.json
+```
+
+The first scan is local. The second sends selected public Go module names and versions to [OSV](https://google.github.io/osv.dev/post-v1-querybatch/). The third reads a trusted JSON array of OSV records. Select one advisory source. Use `-config PATH` to apply repository policy locally. Local commands never contact a model or write to GitHub.
+
+| Surface | What Ciphermend can verify |
+| --- | --- |
+| Go source | Direct package calls, selected algorithm identities and consumers, including import aliases. Dynamic dispatch and runtime reachability remain unknown. |
+| JavaScript, TypeScript, Python, C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
+| Dependencies | Go requirements, npm package-lock v2/v3 and unconditional Python requirements pins. A declared Go minimum may differ from the selected version. |
+| Automatic upgrades | Direct requirements in one root Go module, supported advisory ranges, compatible same-major target, two verified dependency graphs and tests. Matching advisories share a single change. |
+| Source changes | A trusted operator recipe can supply a Go implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
+| Resource effects | Linux/amd64 with cgo off. Three cold builds per side measure wall time, CPU, peak memory and compiled package sizes. Runtime latency, protocol traffic and persistent storage require separate evidence. |
+
+The Go advisory allowlist currently covers `golang.org/x/crypto`, `filippo.io/edwards25519`, `github.com/cloudflare/circl`, `github.com/golang-jwt/jwt/v4`, `github.com/golang-jwt/jwt/v5` and `github.com/ProtonMail/go-crypto`. The report lists exclusions, unsupported files and parsing failures. An empty findings list cannot establish that a project is secure.
+
+## Run the GitHub App
+
+1. Follow the [GitHub setup guide](docs/github.md) to register Ciphermend and grant access to selected repositories. Use a private test repository first.
+2. Copy [the repository example](docs/examples/ciphermend.yml) to `.github/ciphermend.yml` on the adopting repository’s default branch. Review the [schema](docs/schemas/ciphermend.schema.json).
+3. Configure [operator settings](docs/examples/controller.json) outside the checkout. Enter the App ID and a separate grant for each repository ID, installation ID and full name. Provision `CIPHERMEND_WEBHOOK_SECRET` and the repository token named in `api_token_env` through your secret manager. Use unique secrets of at least 24 bytes.
+4. Preload the approved validator image on a dedicated Docker host. For external dependencies, [build an image](docs/examples/build-proxy.sh) with the approved module graphs. The stock image supports the standard library example. For GitHub Actions, set up the [pinned reusable workflow and caller](docs/github.md#3-install-the-actions-caller-if-needed).
+5. Run a single controller with a durable private directory and an HTTPS reverse proxy. The example uses loopback HTTP between proxy and service.
+
+```sh
+bin/ciphermend serve \
+  -settings /etc/ciphermend/controller.json \
+  -key-file /etc/ciphermend/github-app.pem \
+  -db /var/lib/ciphermend/controller.db \
+  -listen 127.0.0.1:8080
+```
+
+Verify `GET /healthz`, the repository status and the source SHA before turning on `publish`. A grant with `publish: false` prevents GitHub branch, check and PR writes. It can still dispatch approved Actions jobs and query configured external services. The example uses OSV, a zero model budget and hosted Docker. Omit `osv_url` and supply `catalog_file` for offline advisory matching. Restart after replacing settings, catalogs or recipe bundles.
+
+### What happens on a review
+
+1. A signed webhook, manual request, startup or schedule queues work. Scheduled reviews default to Monday at 09:00 UTC. Repositories can set a five-field cron and IANA timezone. Push and advisory checks are independent. A push can also trigger policy and open-PR reconciliation.
+2. The controller checks its enrollment, reads a verified default-branch snapshot and applies repository policy within operator limits. An optional [model profile](docs/model.md) receives only public advisory coordinates. The one monthly USD budget per repository covers model use across backends. It excludes storage, compute and Actions minutes.
+3. The bot plans an upgrade or applies a [reviewed conformance recipe](docs/examples/interop.json) selected by the operator’s `recipes_file`. Workarounds must specify residual exposure and a removal condition. Private recipes stay out of PRs and worker execution.
+4. A model review can request an investigation draft for an eligible public change. The controller requires an approved diff. Model output cannot supply executable code, verification evidence or publication permission. Independent validation continues when a model call is deferred.
+5. A hosted Docker worker or the GitHub Actions supervisor compares both versions. The controller rechecks the current source, advisory records and proposed target before marking a PR ready. When `auto_promote` is off, validated PRs stay drafts. Existing repository merge rules apply to both scopes.
+6. Ciphermend checks for equivalent Dependabot or Renovate updates, preserves human edits, respects a closed PR and the open-PR limit, and includes rollback guidance. A stale base, failed test or missing measurement blocks readiness.
+
+The [worker contract](internal/worker/README.md) explains trust boundaries, file limits, test requirements and the offline proxy. Review ordinary repository CI before allowing branch publication. A draft PR can trigger workflows.
+
+### Repository API
+
+Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administrative routes separately at the proxy. Replace `{id}` with the numeric GitHub repository ID.
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/repositories/{id}/status` | Latest snapshot, review and delivery state, validation evidence and next review |
+| `GET /v1/repositories/{id}/inventory` | Usage inventory, dependencies, findings and coverage gaps. Add `?format=cbom` for CycloneDX. |
+| `GET /v1/repositories/{id}/findings` | Current repository findings |
+| `GET /v1/findings/{finding}` | One finding scoped to the bearer token |
+| `GET /v1/repositories/{id}/budget` | UTC month, spend, reserved balance and unresolved model operations in nanodollars |
+| `POST /v1/repositories/{id}/reviews` | Queue a review. Supply a unique `Idempotency-Key` for each intended request. |
+| `POST /v1/findings/{finding}/suppressions` | Supply JSON such as `{"reason":"Tracked upstream","expires_at":"2030-01-01T00:00:00Z"}`. Expired entries are ignored on the next review. |
+
+### Operating limits
+
+This release uses a single writer and a local bbolt database. Protect the volume and backups. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Plan for delivery and operation records to grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. The implementation has no multi-node failover or automatic history pruning.
+
+The [developer specification](docs/ciphermend-developer-spec.md) describes a broader target. Current automated validation is limited to the Go profile above. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+
+## Development
+
+```sh
+go mod verify
+go vet ./...
+go test -race ./...
+go test -C examples/interop ./...
+```
+
+The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned image above. The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
+
+```sh
+CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m ./internal/worker ./internal/repair
+image=$(sh docs/examples/build-proxy.sh)
+CIPHERMEND_PROXY_IMAGE="$image" go test -v -run '^TestOfflineCryptoUpgrade$' -count=1 -timeout=16m ./internal/repair
+```
+
+The fixture versions are historical test data. Always check current advisories and your own build matrix when selecting release versions.

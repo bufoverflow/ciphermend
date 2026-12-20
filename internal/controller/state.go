@@ -1,0 +1,372 @@
+// Package controller coordinates one durable writer and disposable validators.
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bufoverflow/ciphermend/internal/config"
+	"github.com/bufoverflow/ciphermend/internal/forge"
+	"github.com/bufoverflow/ciphermend/internal/inventory"
+	"github.com/bufoverflow/ciphermend/internal/model"
+	"github.com/bufoverflow/ciphermend/internal/repair"
+	"github.com/bufoverflow/ciphermend/internal/worker"
+	bolt "go.etcd.io/bbolt"
+)
+
+type Settings struct {
+	AppID    int64                    `json:"app_id"`
+	BaseURL  string                   `json:"public_url"`
+	Workflow string                   `json:"workflow_ref"`
+	Image    string                   `json:"image"`
+	OSVURL   string                   `json:"osv_url"`
+	Catalog  string                   `json:"catalog_file"`
+	Profiles map[string]model.Profile `json:"profiles"`
+	Grants   []Grant                  `json:"repositories"`
+}
+type Grant struct {
+	ID           int64        `json:"id"`
+	Installation int64        `json:"installation_id"`
+	Name         string       `json:"name"`
+	Ceiling      config.Money `json:"max_monthly_usd"`
+	Profile      string       `json:"profile"`
+	Recipes      string       `json:"recipes_file"`
+	AllowActions bool         `json:"allow_actions"`
+	AllowHosted  bool         `json:"allow_hosted"`
+	Publish      bool         `json:"publish"`
+	TokenEnv     string       `json:"api_token_env"`
+	token        string
+	recipes      []repair.Recipe
+}
+type Remote interface {
+	Snapshot(context.Context, string) (string, error)
+	Head(context.Context) (string, error)
+	DefaultBranch() string
+	Check(context.Context, string, string, string) error
+	Publish(context.Context, forge.Proposal) (forge.Delivery, error)
+	Invalidate(context.Context, int, string) error
+	Dispatch(context.Context, string, string, map[string]string) (int64, error)
+}
+type Service struct {
+	DB      *bolt.DB
+	C       Settings
+	Secret  []byte
+	Catalog []byte
+	Grants  map[int64]Grant
+	Remote  func(context.Context, Grant) (Remote, error)
+	Run     func(context.Context, string, worker.Job) (worker.Result, error)
+	Verify  func(context.Context, string, worker.Identity) error
+	jobs    sync.Map
+	active  sync.Map
+}
+type Record struct {
+	Key        string         `json:"key"`
+	FindingID  string         `json:"finding_id"`
+	Related    []string       `json:"related,omitempty"`
+	Basis      string         `json:"basis_digest"`
+	Evidence   string         `json:"evidence"`
+	State      string         `json:"state"`
+	Reason     string         `json:"reason,omitempty"`
+	Notes      string         `json:"release_notes,omitempty"`
+	ModelNote  string         `json:"model_note,omitempty"`
+	ModelState string         `json:"model_state,omitempty"`
+	Validation *worker.Result `json:"validation,omitempty"`
+	Delivery   forge.Delivery `json:"delivery"`
+}
+type State struct {
+	ID                int64                    `json:"id"`
+	Installation      int64                    `json:"installation_id"`
+	Name              string                   `json:"name"`
+	Disabled          bool                     `json:"disabled"`
+	Running           bool                     `json:"running"`
+	Fence             uint64                   `json:"fence"`
+	Pending           []string                 `json:"pending"`
+	Current           []string                 `json:"current"`
+	Attempts          int                      `json:"attempts"`
+	Status            string                   `json:"status"`
+	NextAttempt       time.Time                `json:"next_attempt"`
+	NextReview        time.Time                `json:"next_review"`
+	LastReview        time.Time                `json:"last_review"`
+	LastCompletedDeep time.Time                `json:"last_completed_deep"`
+	Deferred          bool                     `json:"deferred"`
+	Config            config.Config            `json:"config"`
+	SHA               string                   `json:"source_sha"`
+	Policy            string                   `json:"policy_digest"`
+	Report            inventory.Report         `json:"report"`
+	Records           map[string]Record        `json:"records"`
+	Suppressions      map[string]config.Ignore `json:"suppressions,omitempty"`
+}
+
+var repoBucket = []byte("repos-v1")
+var events = []byte("events-v1")
+var errRevoked = errors.New("repository job revoked")
+
+func idKey(i int64) []byte { return []byte(strconv.FormatInt(i, 10)) }
+func read(tx *bolt.Tx, id int64) (State, error) {
+	var st State
+	b := tx.Bucket(repoBucket)
+	if b == nil || b.Get(idKey(id)) == nil {
+		return st, os.ErrNotExist
+	}
+	err := json.Unmarshal(b.Get(idKey(id)), &st)
+	return st, err
+}
+func write(tx *bolt.Tx, st State) error {
+	b, err := tx.CreateBucketIfNotExists(repoBucket)
+	if err != nil {
+		return err
+	}
+	v, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return b.Put(idKey(st.ID), v)
+}
+func (s *Service) load(id int64) (st State, err error) {
+	err = s.DB.View(func(tx *bolt.Tx) error { var e error; st, e = read(tx, id); return e })
+	return
+}
+func (s *Service) update(id int64, f func(*State) error) error {
+	return s.DB.Update(func(tx *bolt.Tx) error {
+		st, err := read(tx, id)
+		if err != nil {
+			return err
+		}
+		if err = f(&st); err != nil {
+			return err
+		}
+		return write(tx, st)
+	})
+}
+func (st *State) enqueue(reason string) {
+	if st.Disabled {
+		return
+	}
+	if !slices.Contains(st.Pending, reason) {
+		st.Pending = append(st.Pending, reason)
+	}
+	if !st.Running {
+		st.Status = "queued"
+	}
+}
+func (s *Service) Init(client *forge.Client) error {
+	if len(s.Secret) < 24 {
+		return errors.New("webhook secret must contain at least 24 bytes")
+	}
+	if s.Run == nil {
+		s.Run = worker.Run
+	}
+	if s.Verify == nil {
+		s.Verify = worker.VerifyOIDC
+	}
+	if s.Remote == nil {
+		if client == nil {
+			return errors.New("missing GitHub App client")
+		}
+		s.Remote = func(ctx context.Context, g Grant) (Remote, error) {
+			return client.Installation(ctx, g.Installation, g.ID, g.Name)
+		}
+	}
+	s.Grants = map[int64]Grant{}
+	if s.C.Catalog != "" {
+		data, e := os.ReadFile(s.C.Catalog)
+		if e != nil {
+			return e
+		}
+		s.Catalog = data
+		if s.C.OSVURL != "" {
+			return errors.New("use a catalog or OSV service, not both")
+		}
+	}
+	if !regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[0-9a-f]{64}$`).MatchString(s.C.Image) {
+		return errors.New("expected a digest-pinned validation image")
+	}
+	tokens := map[string]bool{string(s.Secret): true}
+	for name, p := range s.C.Profiles {
+		if name == "offline" || name == "" || p.Validate() != nil || os.Getenv(p.TokenEnv) == "" || os.Getenv(p.TokenEnv) == string(s.Secret) {
+			return errors.New("invalid model profile")
+		}
+		tokens[os.Getenv(p.TokenEnv)] = true
+	}
+	for _, g := range s.C.Grants {
+		g.token = os.Getenv(g.TokenEnv)
+		if g.ID <= 0 || g.Installation <= 0 || g.Profile == "" || strings.Count(g.Name, "/") != 1 || len(g.token) < 24 || tokens[g.token] || s.Grants[g.ID].ID != 0 {
+			return errors.New("invalid or duplicate repository grant or missing unique API token")
+		}
+		tokens[g.token] = true
+		if _, e := g.Ceiling.Nanos(); e != nil {
+			return e
+		}
+		if _, ok := s.C.Profiles[g.Profile]; !ok && g.Profile != "offline" {
+			return errors.New("unregistered model profile")
+		}
+		origin, parseErr := url.Parse(s.C.BaseURL)
+		if g.AllowActions && (parseErr != nil || origin.Hostname() == "" || s.C.BaseURL != "https://"+origin.Host || !regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/\.github/workflows/[a-zA-Z0-9_.-]+\.ya?ml@[a-f0-9]{40}$`).MatchString(s.C.Workflow)) {
+			return errors.New("Actions requires an HTTPS controller and pinned reusable workflow")
+		}
+		if g.Recipes != "" {
+			b, e := os.ReadFile(g.Recipes)
+			if e != nil {
+				return e
+			}
+			g.recipes, e = repair.Load(b)
+			if e != nil {
+				return e
+			}
+		}
+		s.Grants[g.ID] = g
+	}
+	return s.DB.Update(func(tx *bolt.Tx) error {
+		for id, g := range s.Grants {
+			st, e := read(tx, id)
+			if errors.Is(e, os.ErrNotExist) || e == nil && (st.Installation != g.Installation || st.Name != g.Name) {
+				st = State{ID: id, Installation: g.Installation, Name: g.Name, Config: config.Defaults(), Records: map[string]Record{}}
+			} else if e != nil {
+				return e
+			}
+			st.Running = false
+			st.Fence++
+			st.enqueue("startup")
+			if e = write(tx, st); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+}
+func (s *Service) Start(ctx context.Context) {
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	slots := make(chan struct{}, 4)
+	for {
+		for id, g := range s.Grants {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, running := s.active.Load(id); running {
+				continue
+			}
+			if len(slots) == cap(slots) {
+				break
+			}
+			st, e := s.load(id)
+			if e != nil || st.Disabled || st.Running {
+				continue
+			}
+			now := time.Now().UTC()
+			if st.NextAttempt.After(now) {
+				continue
+			}
+			due := !st.NextReview.IsZero() && !st.NextReview.After(now)
+			reset := st.Deferred && now.Format("2006-01") != st.LastReview.UTC().Format("2006-01")
+			if len(st.Pending) == 0 && !due && !reset {
+				continue
+			}
+			e = s.update(id, func(cur *State) error {
+				if cur.Disabled || cur.Running {
+					return errRevoked
+				}
+				if due {
+					cur.enqueue("scheduled")
+					cur.NextReview = cur.Config.Reviews.Deep.Next(now)
+				}
+				if reset {
+					cur.enqueue("budget-reset")
+				}
+				cur.Fence++
+				cur.Running = true
+				cur.Status = "running"
+				cur.Current = cur.Pending
+				cur.Pending = nil
+				st = *cur
+				return nil
+			})
+			if e != nil {
+				continue
+			}
+			slots <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				jobCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
+				defer cancel()
+				s.active.Store(id, cancel)
+				defer s.active.Delete(id)
+				if !s.live(&st) {
+					return
+				}
+				err := s.review(jobCtx, g, &st)
+				if err != nil {
+					slog.Warn("review incomplete", "repository", id, "stage", st.Status, "error_type", fmt.Sprintf("%T", err))
+				}
+				if e := s.finish(st, err); e != nil && !errors.Is(e, errRevoked) {
+					slog.Error("state persistence failed", "repository", id)
+				}
+			}()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+func (s *Service) finish(local State, problem error) error {
+	return s.update(local.ID, func(now *State) error {
+		if now.Fence != local.Fence || now.Disabled {
+			return errRevoked
+		}
+		local.Pending = now.Pending
+		local.Suppressions = now.Suppressions
+		local.Running = false
+		t := time.Now().UTC()
+		local.LastReview = t
+		if problem != nil {
+			local.Attempts++
+			if local.Attempts < 4 && local.Status != "config_invalid" {
+				for _, reason := range local.Current {
+					local.enqueue(reason)
+				}
+				local.NextAttempt = t.Add((1 << local.Attempts) * time.Minute)
+				local.Status = "retry_pending"
+			} else {
+				local.NextAttempt = time.Time{}
+				local.Attempts = 0
+			}
+		} else {
+			local.Attempts = 0
+			local.NextAttempt = time.Time{}
+			if !local.Deferred && slices.Contains(local.Current, "scheduled") && local.Status == "complete" {
+				local.LastCompletedDeep = t
+			}
+		}
+		local.Current = nil
+		if local.NextReview.IsZero() && local.Config.Reviews.Deep.Enabled {
+			local.NextReview = local.Config.Reviews.Deep.Next(t)
+		}
+		*now = local
+		return nil
+	})
+}
+func (s *Service) live(st *State) bool {
+	cur, err := s.load(st.ID)
+	return err == nil && !cur.Disabled && cur.Fence == st.Fence
+}
+func (s *Service) cancel(id int64) {
+	if v, ok := s.active.Load(id); ok {
+		v.(context.CancelFunc)()
+	}
+}

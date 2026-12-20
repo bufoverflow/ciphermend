@@ -1,0 +1,56 @@
+# Install at .github/ciphermend.yml on the default branch.
+# The controller supplies defaults for omitted optional fields.
+version: 1
+
+execution:
+  backend: hosted # hosted | github-actions
+
+model:
+  # A profile ID from the deployment's registry, never a provider credential.
+  profile: offline
+
+budget:
+  # Required before paid model use. Both worker backends share this cap.
+  # Use a quoted decimal string with exactly two decimal places.
+  monthly_usd: '0.00'
+
+reviews:
+  deep:
+    enabled: true
+    cron: '0 9 * * 1' # Monday at 09:00 UTC.
+    timezone: UTC
+  on_push: true
+  on_advisory: true
+
+pull_requests:
+  open_limit: 5 # Zero disables new PR creation.
+  investigation_drafts: true
+  auto_promote: true # Requires the recorded evidence and validation conditions.
+
+scope:
+  include: ['**']
+  exclude: []
+
+validation:
+  profile: auto # Currently resolves to go-linux-amd64-v1.
+  # These optional thresholds apply to cold builds.
+  # If set, percentages are nonnegative numbers and bytes a nonnegative integer.
+  # limits:
+  #   latency_regression_pct: 5
+  #   peak_memory_regression_pct: 5
+  #   artifact_growth_bytes: 1048576
+
+release:
+  mode: prepare
+
+ignore: []
+# Each ignore entry requires a reason and exactly one target.
+# ignore:
+#   - finding_id: example-finding
+#     reason: 'Illustrative entry; replace with the repository decision.'
+#     expires_at: '2030-01-01T00:00:00Z'
+#   - rule_id: example-rule
+#     reason: 'Illustrative entry; replace with the repository decision.'
+
+# The runtime validates cron expressions, timezone names, profile registration,
+# glob semantics, and ignore expiration. This schema does not implement them.

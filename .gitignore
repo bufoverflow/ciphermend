@@ -1,0 +1,12 @@
+/cs329z/
+/bin/
+/var/
+.env
+.env.*
+*.pem
+*.key
+*.db
+*.db.*
+.DS_Store
+coverage.out
+*.test

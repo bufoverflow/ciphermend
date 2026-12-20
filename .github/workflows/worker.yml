@@ -1,0 +1,62 @@
+# Reusable workflow hosted by the operator. Install the caller from
+# docs/examples/worker.yml in each enrolled repository.
+name: Ciphermend validation
+on:
+  workflow_call:
+    secrets:
+      OPERATOR_READ_TOKEN:
+        required: false
+    inputs:
+      job_id:
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      # Set these in this trusted workflow before pinning its commit.
+      CIPHERMEND_URL: https://controller.example.org
+      CIPHERMEND_IMAGE: docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
+    steps:
+      - name: Fetch the exact reusable workflow commit
+        shell: bash
+        env:
+          TRUSTED_REPOSITORY: ${{ job.workflow_repository }}
+          TRUSTED_COMMIT: ${{ job.workflow_sha }}
+          OPERATOR_READ_TOKEN: ${{ secrets.OPERATOR_READ_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$TRUSTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/supervisor"
+          cd "$RUNNER_TEMP/supervisor"
+          if [[ -n "$OPERATOR_READ_TOKEN" ]]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0=credential.helper
+            export GIT_CONFIG_VALUE_0='!f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$OPERATOR_READ_TOKEN"; fi; }; f'
+          fi
+          git fetch --no-tags --depth=1 "https://github.com/$TRUSTED_REPOSITORY.git" "$TRUSTED_COMMIT"
+          git checkout --detach "$TRUSTED_COMMIT"
+      - name: Build supervisor
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+          GOPROXY: 'off'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/supervisor"
+          go build -mod=readonly -o "$RUNNER_TEMP/worker" ./cmd/ciphermend-worker
+      - name: Preload approved image
+        shell: bash
+        run: docker pull --platform=linux/amd64 "$CIPHERMEND_IMAGE"
+      - name: Validate controller snapshot
+        shell: bash
+        env:
+          CIPHERMEND_JOB_ID: ${{ inputs.job_id }}
+        run: '"$RUNNER_TEMP/worker"'

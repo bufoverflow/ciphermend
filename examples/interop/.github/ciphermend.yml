@@ -1,0 +1,7 @@
+version: 1
+execution:
+  backend: hosted
+model:
+  profile: offline
+budget:
+  monthly_usd: '0.00'

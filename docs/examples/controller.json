@@ -1,0 +1,20 @@
+{
+  "app_id": 123456,
+  "public_url": "https://controller.example.org",
+  "image": "docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f",
+  "osv_url": "https://api.osv.dev",
+  "profiles": {},
+  "repositories": [
+    {
+      "id": 12345,
+      "installation_id": 67890,
+      "name": "example/service",
+      "profile": "offline",
+      "max_monthly_usd": "0.00",
+      "api_token_env": "CIPHERMEND_EXAMPLE_SERVICE",
+      "allow_hosted": true,
+      "allow_actions": false,
+      "publish": false
+    }
+  ]
+}

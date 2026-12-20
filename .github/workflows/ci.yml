@@ -1,0 +1,31 @@
+name: Go checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go mod verify
+      - run: test -z "$(gofmt -l cmd internal examples)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go test -C examples/interop ./...
+      - run: go run ./cmd/ciphermend scan -root examples/interop -recipes docs/examples/interop.json
+      - name: Exercise the offline Docker worker
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
+          CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=10m ./internal/repair ./internal/worker
