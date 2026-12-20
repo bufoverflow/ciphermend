@@ -33,7 +33,7 @@ scope:
 
 validation:
   profile: auto # Select the Go or JavaScript worker per repair.
-  javascript: both # node | browser | both
+  javascript: both # node | browser | both, also applies to TypeScript and TSX
   # These optional thresholds apply to cold builds.
   # If set, percentages are nonnegative numbers and bytes a nonnegative integer.
   # limits:

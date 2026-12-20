@@ -192,7 +192,7 @@
           "type": "string",
           "enum": ["node", "browser", "both"],
           "default": "both",
-          "description": "Required JavaScript test environments. Browser validation uses headless Chromium."
+          "description": "Required JavaScript, TypeScript and TSX test environments. Browser validation uses headless Chromium."
         },
         "profile": {
           "type": "string",

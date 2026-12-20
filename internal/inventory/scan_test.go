@@ -54,7 +54,7 @@ func local(digest other){ digest.Sum() }
 		t.Fatal(err)
 	}
 	r := scan(t, root, Options{Include: func(name string) bool { return name != "skip.go" }})
-	if len(r.Findings) != 0 || len(r.Uses) != 5 || r.Coverage != (Coverage{Attempted: 5, Completed: 4, Failed: 1, Excluded: 2, Unsupported: 1}) {
+	if len(r.Findings) != 0 || len(r.Uses) != 5 || r.Coverage != (Coverage{Attempted: 5, Completed: 4, Failed: 1, Excluded: 2, Unsupported: 1, TypeScript: 1}) {
 		t.Fatalf("unexpected scan %+v", r)
 	}
 	if u := r.Uses[0]; u.Provider != "crypto/md5" || u.Line != 8 || u.Consumer != "CacheKey" || u.Purpose != "hash (intent unknown)" {

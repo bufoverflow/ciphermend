@@ -167,7 +167,6 @@ type lexicalAdapter struct {
 }
 
 var (
-	ts     = lexicalAdapter{"JavaScript/TypeScript", "Node or Web Crypto", regexp.MustCompile(`\b(createHash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|randomBytes|randomUUID|getRandomValues|pbkdf2Sync|pbkdf2|scryptSync|scrypt|subtle\.(?:digest|encrypt|decrypt|sign|verify|generateKey|deriveBits|deriveKey))\s*\(`)}
 	py     = lexicalAdapter{"Python", "Python", regexp.MustCompile(`\b(hashlib\.(?:md5|sha1|sha224|sha256|sha384|sha512|sha3_256|new|pbkdf2_hmac|scrypt)|hmac\.(?:new|digest)|secrets\.(?:token_bytes|token_hex|token_urlsafe)|bcrypt\.(?:hashpw|checkpw)|AES\.new)\s*\(`)}
 	native = lexicalAdapter{"C/C++", "OpenSSL", regexp.MustCompile(`\b(EVP_(?:EncryptInit_ex|DecryptInit_ex|DigestInit_ex|DigestSignInit|DigestVerifyInit|sha256|sha1|md5|aes_256_gcm)|AES_encrypt|SHA1|SHA256|SHA512|MD5|RAND_bytes|HMAC)\s*\(`)}
 )
@@ -217,9 +216,7 @@ var firstLiteral = regexp.MustCompile(`^\s*(?:'([A-Za-z0-9_-]{1,32})'|"([A-Za-z0
 
 func lexicalAlgorithm(api string, args []byte) string {
 	switch api {
-	case "createHash", "createHmac", "createCipheriv", "createDecipheriv", "createSign", "createVerify",
-		"subtle.digest", "subtle.encrypt", "subtle.decrypt", "subtle.sign", "subtle.verify", "subtle.generateKey",
-		"hashlib.new", "hashlib.pbkdf2_hmac":
+	case "hashlib.new", "hashlib.pbkdf2_hmac":
 		// Inspect only positions that name an algorithm. In hmac.new and
 		// AES.new, for example, the first argument is the key.
 	default:
@@ -236,16 +233,6 @@ func lexicalAlgorithm(api string, args []byte) string {
 }
 
 func knownAlgorithm(api, literal string) string {
-	switch api {
-	case "createCipheriv", "createDecipheriv":
-		return cipherNames[literal]
-	case "subtle.encrypt", "subtle.decrypt":
-		return map[string]string{"aes-gcm": "AES-GCM", "aes-ctr": "AES-CTR", "aes-cbc": "AES-CBC", "rsa-oaep": "RSA-OAEP"}[literal]
-	case "subtle.sign", "subtle.verify":
-		return map[string]string{"hmac": "HMAC", "ed25519": "Ed25519", "ecdsa": "ECDSA", "rsa-pss": "RSA-PSS", "rsassa-pkcs1-v1_5": "RSASSA-PKCS1-v1_5"}[literal]
-	case "subtle.generateKey":
-		return map[string]string{"ed25519": "Ed25519", "x25519": "X25519"}[literal]
-	}
 	hash := hashNames[literal]
 	if hash == "" {
 		return ""
@@ -260,12 +247,14 @@ func knownAlgorithm(api, literal string) string {
 }
 
 func (r *Report) otherSource(name, ext string, data []byte) {
-	a := ts
+	var a lexicalAdapter
 	switch ext {
 	case ".py":
 		a = py
 	case ".c", ".cpp", ".cc", ".h", ".hpp":
 		a = native
+	default:
+		return
 	}
 	r.Gaps = append(r.Gaps, a.language+": lexical matches only. Aliases, native code, and dynamic providers require separate verification.")
 	// Locate calls on a masked copy, then inspect their first argument at

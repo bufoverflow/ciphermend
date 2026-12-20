@@ -73,9 +73,13 @@ func (s *jsScope) invalidate(target js.Expression) {
 	})
 }
 
-func (v *jsScan) declarations(s, owner *jsScope, list []*js.Binding) {
+func (v *jsScan) declarations(s, owner *jsScope, list []*js.Binding, constant bool) {
 	for _, b := range list {
-		owner.bind(b.Target, s, b.Initializer)
+		if id, ok := b.Target.(*js.Identifier); ok && constant {
+			owner.define(id.Name.String(), jsBinding{scope: s, init: b.Initializer, constant: true})
+		} else {
+			owner.bind(b.Target, s, b.Initializer)
+		}
 		v.walk(s, b.Target)
 		v.named(s, b.Initializer, jsConsumer(b.Target))
 	}
@@ -126,9 +130,9 @@ func (v *jsScan) named(s *jsScope, node js.Node, name string) {
 			walk(st)
 		}
 	case *js.VariableStatement:
-		v.declarations(s, s.fn, x.List)
+		v.declarations(s, s.fn, x.List, false)
 	case *js.LexicalDeclaration:
-		v.declarations(s, s, x.List)
+		v.declarations(s, s, x.List, x.Token == token.CONST)
 	case *js.FunctionDeclaration:
 		if id := x.Function.Name; id != nil {
 			s.define(id.Name.String(), jsBinding{})
@@ -197,7 +201,7 @@ func (v *jsScan) named(s *jsScope, node js.Node, name string) {
 	case *js.ForLoopInitializerExpression:
 		walk(x.Expression)
 	case *js.ForLoopInitializerVarDeclList:
-		v.declarations(s, s.fn, x.List)
+		v.declarations(s, s.fn, x.List, false)
 	case *js.ForLoopInitializerLexicalDecl:
 		walk(&x.LexicalDeclaration)
 	case *js.ForDeclaration:

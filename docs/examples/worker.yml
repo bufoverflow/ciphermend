@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       javascript:
-        description: Preload the operator-pinned JavaScript image
+        description: Preload the operator-pinned JavaScript and TypeScript image
         type: boolean
         default: false
 

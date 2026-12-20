@@ -54,7 +54,7 @@ assert.equal(SHA256('abc').toString(), 'ba7816bf8f01cfea414140de5dae2223b00361a3
 	return root
 }
 
-func jsReview(t *testing.T, fixture string) (*Service, *testRemote, State) {
+func jsReview(t *testing.T, fixture, recipes string) (*Service, *testRemote, State) {
 	t.Helper()
 	s, remote, _ := setupReview(t)
 	repo := &jsRemote{testRemote: remote, fixture: fixture}
@@ -63,13 +63,16 @@ func jsReview(t *testing.T, fixture string) (*Service, *testRemote, State) {
 	s.C.JSImage = "validator@sha256:" + strings.Repeat("e", 64)
 	s.C.NPMCatalog = "../../tools/js-image/packages.json"
 	s.C.Catalog = "../../docs/examples/npm-advisory.json"
-	s.C.Grants[0].Recipes = "../../docs/examples/webcrypto.json"
+	s.C.Grants[0].Recipes = recipes
 	s.Run = func(ctx context.Context, root string, j worker.Job) (worker.Result, error) {
 		result, err := passing(ctx, root, j)
 		result.Profile = j.Profile()
 		result.Runtime = j.Runtime
 		result.Runtimes = []string{"node"}
 		result.Toolchain = "node26.15.0"
+		if j.TypeScript {
+			result.Compiler = testCompiler
+		}
 		if j.Runtime == "both" {
 			result.Runtimes = append(result.Runtimes, "browser")
 			result.Toolchain += "+chromium160.0.8195.19"
@@ -89,7 +92,7 @@ func jsReview(t *testing.T, fixture string) (*Service, *testRemote, State) {
 func TestJSReviewGuards(t *testing.T) {
 	for _, scenario := range []string{"promote", "missing browser", "disabled image", "untrusted image", "blocked cost limit"} {
 		t.Run(scenario, func(t *testing.T) {
-			s, r, st := jsReview(t, "../../examples/javascript")
+			s, r, st := jsReview(t, "../../examples/javascript", "../../docs/examples/webcrypto.json")
 			switch scenario {
 			case "disabled image":
 				s.C.JSImage = ""
@@ -129,7 +132,7 @@ func TestJSReviewGuards(t *testing.T) {
 
 func checkNPMReview(t *testing.T, image string) {
 	t.Helper()
-	s, r, st := jsReview(t, npmProject(t))
+	s, r, st := jsReview(t, npmProject(t), "")
 	if image != "" {
 		s.C.JSImage = image
 		s.Run = worker.Run

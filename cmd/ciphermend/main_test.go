@@ -34,6 +34,37 @@ func TestExampleScan(t *testing.T) {
 		}
 	}
 }
+func TestTypeScriptCLI(t *testing.T) {
+	const root = "../../examples/typescript"
+	for _, mode := range []string{"scan", "cbom", "validate"} {
+		args := []string{mode, "-root", root, "-config", root + "/.github/ciphermend.yml", "-recipes", "../../docs/examples/typescript.json"}
+		if mode == "cbom" {
+			args[0] = "scan"
+			args = append(args, "-format", "cbom")
+		}
+		var out bytes.Buffer
+		err := execute(t.Context(), args, &out)
+		if (err != nil) != (mode == "validate") || !json.Valid(out.Bytes()) || strings.Contains(out.String(), "bytes.buffer") {
+			t.Fatal("unexpected TypeScript CLI result", err)
+		}
+		if mode == "cbom" {
+			if !strings.Contains(out.String(), "badge.tsx:10:22") || !strings.Contains(out.String(), "SHA-256") {
+				t.Fatal("missing TSX component location")
+			}
+			continue
+		}
+		var report struct{ Repairs []proposal }
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Repairs) != 1 {
+			t.Fatal("expected one TSX proposal", err)
+		}
+		p := report.Repairs[0]
+		if !p.TypeScript || p.Runtime != "both" || mode == "scan" && p.State != "planned" ||
+			mode == "validate" && (p.State != "blocked" || p.Result == nil || !strings.Contains(p.Result.Summary, "-js-image")) {
+			t.Fatalf("incorrect TypeScript plan %+v", p)
+		}
+	}
+}
+
 func TestInvalidInputs(t *testing.T) {
 	for _, args := range [][]string{{}, {"unknown"}, {"scan", "-format", "bad"}, {"scan", "-osv", "-catalog", "a.json"}, {"serve"}, {"validate", "-format", "cbom"}, {"validate", "-root", t.TempDir()}, {"reconcile"}} {
 		if err := execute(t.Context(), args, &bytes.Buffer{}); err == nil {

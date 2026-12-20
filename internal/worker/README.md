@@ -1,4 +1,4 @@
-# Go and JavaScript validation workers
+# Go, JavaScript and TypeScript validation workers
 
 Hosted and Actions supervisors share the `go-linux-amd64-v1` and
 `js-linux-amd64-v1` profiles.
@@ -22,13 +22,13 @@ The image above is Go 1.25.14 on Debian Bookworm. It handles standard-library
 projects. The Go dependency test supplies an isolated proxy fixture containing
 two synthetic versions of one module. No test needs a GitHub or model token.
 
-For JavaScript, the [image builder](../../docs/examples/build-js.sh) prepares a
-reviewed Node, Playwright and Chromium image with a local npm cache. Building
+For JavaScript and TypeScript, the [image builder](../../docs/examples/build-js.sh) prepares a
+reviewed Node, Playwright and Chromium image with TypeScript, esbuild and a local npm cache. Building
 the image needs network access. Test containers always run offline.
 
 ```sh
 export CIPHERMEND_JS_IMAGE="$(sh docs/examples/build-js.sh)"
-CIPHERMEND_TEST_DOCKER=1 go test -count=1 -timeout=33m -run '^TestDockerJavaScript$' ./internal/worker
+CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(JavaScript|NPMReview|TypeScript|TypeScriptReview)$' ./internal/worker ./internal/controller
 ```
 
 ## Configure a worker
@@ -42,7 +42,7 @@ CIPHERMEND_TEST_DOCKER=1 go test -count=1 -timeout=33m -run '^TestDockerJavaScri
    supervisor environment to a Unix socket such as `unix:///tmp/docker.sock`.
    Only the Docker client receives this setting. TCP and SSH endpoints are rejected.
 2. Choose an image by repository and SHA-256 manifest digest in the controller's
-   `image` setting for Go or `js_image` for JavaScript. Preload it for hosted validation. The worker never pulls an
+   `image` setting for Go or `js_image` for JavaScript and TypeScript. Preload it for hosted validation. The worker never pulls an
    image itself. Select a trusted image without embedded credentials or volumes.
    Each image must provide a POSIX shell, tar, awk, xargs, cmp and GNU coreutils.
 3. For dependencies, build an image with the complete reviewed baseline and
@@ -110,7 +110,7 @@ Select `node`, `browser`, or `both`. The worker verifies Web Crypto availability
 with a SHA-256 known answer in every selected runtime. The browser runs real
 headless Chromium. Playwright fulfills requests for a secure test origin from
 JavaScript files under the snapshot root. Use browser-native ESM and relative
-imports. There is no bundler, transpiler, or external resource fetch.
+imports for plain JavaScript. Only typed jobs bundle their named tests.
 The result records the requested `runtime` and a separate `runtimes` list
 of observed environments that met both baseline and candidate expectations.
 Browser evidence must include the Chromium version alongside Node's version.
@@ -149,3 +149,18 @@ export async function TestDigestLength() {
   metric is the total installed tree size in bytes. Median wall time, median
   cgroup peak memory and total byte growth use the configured limits. These
   measurements do not cover browser startup or production response times.
+
+## TypeScript and TSX checks
+
+The authenticated job carries `typescript: true` for typed source or tests
+and for JavaScript or npm repairs in projects with in-scope TypeScript.
+The same image and runtime policy apply. The supervisor bundles named tests
+for each target in a fresh temporary directory using the image's esbuild.
+It never writes bundles to the original checkout or includes them in a PR.
+
+Each cold build checks the root TypeScript project with emit disabled and
+adds the typed repair and test modules to the compiler inputs. The controller
+requires matching TypeScript and esbuild versions across all six measurements.
+Compiler failures and missing evidence block promotion. See the
+[TypeScript guide](../../docs/typescript.md) for the test protocol, defaults
+and supported project layouts.

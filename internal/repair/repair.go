@@ -49,6 +49,7 @@ type Candidate struct {
 	Files                               map[string][]byte
 	Regression, Compatibility, Recovery string
 	Runtime, TestPath                   string
+	TypeScript                          bool
 	Private                             bool
 }
 
@@ -80,15 +81,11 @@ func validRecipePaths(r Recipe) bool {
 	if r.Path == r.TestPath || !regressionName.MatchString(r.Regression) {
 		return false
 	}
-	switch path.Ext(r.Path) {
-	case ".go":
+	if path.Ext(r.Path) == ".go" {
 		return r.Runtime == "" && !strings.HasSuffix(r.Path, "_test.go") && strings.HasSuffix(r.TestPath, "_test.go")
-	case ".js", ".mjs", ".cjs":
-		stem := strings.TrimSuffix(r.Path, path.Ext(r.Path))
-		return !strings.HasSuffix(stem, ".test") && !strings.HasSuffix(stem, ".spec") && !strings.HasSuffix(stem, ".ciphermend") &&
-			strings.HasSuffix(r.TestPath, ".ciphermend.mjs") && (r.Runtime == "node" || r.Runtime == "browser" || r.Runtime == "both")
 	}
-	return false
+	return worker.ValidJSSourcePath(r.Path) && worker.ValidJSTestPath(r.TestPath) &&
+		(r.Runtime == "node" || r.Runtime == "browser" || r.Runtime == "both")
 }
 
 func Load(data []byte) ([]Recipe, error) {
@@ -157,7 +154,12 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 			continue
 		}
 		targets[key] = len(out)
-		out = append(out, Candidate{Finding: f, Files: files, Runtime: runtime, Compatibility: "Verify the resolved " + ecosystem + " graph and the project test suite. Production reachability remains unknown.", Recovery: "Restore the previous manifests only if an alternative mitigation protects affected callers."})
+		out = append(out, Candidate{
+			Finding: f, Files: files, Runtime: runtime,
+			TypeScript:    ecosystem == "npm" && report.Coverage.TypeScript > 0,
+			Compatibility: "Verify the resolved " + ecosystem + " graph and the project test suite. Production reachability remains unknown.",
+			Recovery:      "Restore the previous manifests only if an alternative mitigation protects affected callers.",
+		})
 	}
 	t, err := os.OpenRoot(root)
 	if err != nil {
@@ -198,6 +200,7 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 		item := Candidate{Finding: f, Regression: r.Regression, Files: map[string][]byte{r.Path: []byte(r.Replacement), r.TestPath: []byte(r.Test)}, Compatibility: desc, Recovery: r.Recovery, Private: r.Private}
 		if r.Runtime != "" {
 			item.TestPath, item.Runtime = r.TestPath, r.Runtime
+			item.TypeScript = report.Coverage.TypeScript > 0 || worker.IsTypeScript(r.Path) || worker.IsTypeScript(r.TestPath)
 			// Repository policy can add a runtime, never omit one required by the recipe.
 			if c.Validation.JavaScript != r.Runtime {
 				item.Runtime = "both"
@@ -230,7 +233,7 @@ func (p Candidate) Key() string {
 func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Job {
 	l := c.Validation.Limits
 	j := worker.Job{ID: ID(), RepoID: repo, SourceSHA: sha, Image: image, Files: p.Files, Regression: p.Regression, Module: p.Finding.Package, From: p.Finding.Current, Version: p.Finding.Fixed, Limits: worker.Limits{LatencyPct: l.Latency, MemoryPct: l.Memory, ArtifactBytes: l.Artifact}}
-	j.Runtime, j.TestPath = p.Runtime, p.TestPath
+	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
 	j.Digest = Digest([]any{j, c, p.Finding, p.Related, j.Profile()})
 	return j
 }
@@ -238,7 +241,7 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
-	if job.Runtime != p.Runtime || job.TestPath != p.TestPath || job.Module != p.Finding.Package || job.From != p.Finding.Current || job.Version != p.Finding.Fixed {
+	if job.TypeScript != p.TypeScript || job.Runtime != p.Runtime || job.TestPath != p.TestPath || job.Module != p.Finding.Package || job.From != p.Finding.Current || job.Version != p.Finding.Fixed {
 		return false
 	}
 	eligible := p.Finding.Substantiated && job.Module != "" && result.Resolved || job.Regression != "" && p.Regression == job.Regression && p.Finding.Evidence != ""

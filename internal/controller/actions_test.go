@@ -50,9 +50,9 @@ type actionsWorker struct {
 }
 
 func actionsStart(t *testing.T) *actionsWorker {
-	return actionsStartJob(t, false)
+	return actionsStartJob(t, "go")
 }
-func actionsStartJob(t *testing.T, javascript bool) *actionsWorker {
+func actionsStartJob(t *testing.T, language string) *actionsWorker {
 	t.Helper()
 	db, err := bolt.Open(filepath.Join(t.TempDir(), "test.db"), 0600, nil)
 	if err != nil {
@@ -85,7 +85,8 @@ func actionsStartJob(t *testing.T, javascript bool) *actionsWorker {
 		Module: "example.org/unit", From: "v1.0.0", Version: "v1.0.1",
 		Files: map[string][]byte{"go.mod": []byte("module example.org/fixture\nrequire example.org/unit v1.0.1\n")},
 	}
-	if javascript {
+	if language == "javascript" || language == "typescript" {
+		job.TypeScript = language == "typescript"
 		job.Runtime = "both"
 		job.Image = "js@sha256:" + strings.Repeat("a", 64)
 		job.Module, job.From, job.Version = "crypto-js", "4.1.1", "4.2.0"
@@ -96,7 +97,7 @@ func actionsStartJob(t *testing.T, javascript bool) *actionsWorker {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		r, err := s.dispatch(ctx, actionsRemote{javascript: javascript}, source, job, &st)
+		r, err := s.dispatch(ctx, actionsRemote{javascript: job.Runtime != ""}, source, job, &st)
 		done <- actionsReply{r, err}
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
@@ -211,7 +212,15 @@ func TestActionsExchangeSourceResult(t *testing.T) {
 }
 
 func TestActionsJavaScriptEvidence(t *testing.T) {
-	a := actionsStartJob(t, true)
+	for _, language := range []string{"javascript", "typescript"} {
+		t.Run(language, func(t *testing.T) {
+			checkActionsJSEvidence(t, actionsStartJob(t, language))
+		})
+	}
+}
+
+func checkActionsJSEvidence(t *testing.T, a *actionsWorker) {
+	t.Helper()
 	var lease struct {
 		Token string
 		Job   worker.Job
@@ -224,11 +233,21 @@ func TestActionsJavaScriptEvidence(t *testing.T) {
 	result.Runtime = "both"
 	result.Runtimes = []string{"node"}
 	result.Toolchain = "node26.15.0+chromium160.0.8195.19"
+	if a.job.TypeScript {
+		result.Compiler = testCompiler
+	}
 	post := func() int { return a.call("POST", "jobs/action-job/results", lease.Token, result).Code }
 	if post() != 422 {
 		t.Fatal("accepted only Node for a dual-runtime job")
 	}
 	result.Runtimes = append(result.Runtimes, "browser")
+	if a.job.TypeScript {
+		result.Compiler = ""
+		if post() != 422 {
+			t.Fatal("accepted a typed upgrade without compiler evidence")
+		}
+		result.Compiler = testCompiler
+	}
 	if post() != 202 {
 		t.Fatal("rejected complete JS evidence")
 	}

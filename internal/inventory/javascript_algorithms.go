@@ -44,7 +44,10 @@ func jsField(e js.Expression, key string) js.Expression {
 		switch p := item.(type) {
 		case *js.PropertyShort:
 			if p.Name.Name.String() == key {
-				return nil
+				if result != nil || p.Initializer != nil {
+					return nil
+				}
+				result = &p.Name
 			}
 		case *js.PropertyKeyed:
 			if p.Computed {
@@ -63,9 +66,27 @@ func jsField(e js.Expression, key string) js.Expression {
 	return result
 }
 
-func jsName(e js.Expression) string {
+// Only follow local const initializers for algorithm arguments. Keep the
+// declaration scope so a caller's shadowed names cannot change the result.
+func (s *jsScope) algorithmArg(e js.Expression) (*jsScope, js.Expression) {
+	for range 24 {
+		id, ok := e.(*js.Identifier)
+		if !ok {
+			return s, e
+		}
+		b := s.lookup(id.Name.String())
+		if b == nil || !b.constant || b.init == nil || b.init.Idx0() >= id.Idx0() {
+			break
+		}
+		s, e = b.scope, b.init
+	}
+	return s, nil
+}
+
+func (s *jsScope) algorithmName(e js.Expression) string {
+	s, e = s.algorithmArg(e)
 	if _, ok := e.(*js.ObjectLiteral); ok {
-		e = jsField(e, "name")
+		_, e = s.algorithmArg(jsField(e, "name"))
 	}
 	return strings.ToLower(jsLiteral(e))
 }
@@ -77,13 +98,13 @@ var webAlgorithms = map[string]string{
 	"hmac": "HMAC", "pbkdf2": "PBKDF2", "hkdf": "HKDF",
 }
 
-func webAlgorithm(api string, arg js.Expression) string {
-	name := jsName(arg)
+func (s *jsScope) webAlgorithm(api string, arg js.Expression) string {
+	name := s.algorithmName(arg)
 	if api == "subtle.digest" {
 		return hashNames[name]
 	}
 	algorithm := webAlgorithms[name]
-	hash := hashNames[jsName(jsField(arg, "hash"))]
+	hash := hashNames[s.algorithmName(jsField(arg, "hash"))]
 	if hash != "" {
 		switch algorithm {
 		case "PBKDF2":
@@ -93,7 +114,8 @@ func webAlgorithm(api string, arg js.Expression) string {
 		}
 	}
 	if strings.HasPrefix(algorithm, "AES-") {
-		if length, ok := jsField(arg, "length").(*js.NumberLiteral); ok && (api == "subtle.generateKey" || api == "subtle.importKey") {
+		_, bits := s.algorithmArg(jsField(arg, "length"))
+		if length, ok := bits.(*js.NumberLiteral); ok && (api == "subtle.generateKey" || api == "subtle.importKey") {
 			switch length.Literal {
 			case "128", "192", "256":
 				return "AES-" + length.Literal + "-" + strings.TrimPrefix(algorithm, "AES-")
@@ -105,7 +127,7 @@ func webAlgorithm(api string, arg js.Expression) string {
 
 // Select the documented algorithm argument. Passwords, key data and arbitrary
 // strings never become names, even when they resemble algorithm literals.
-func jsAlgorithm(api string, args []js.Expression) string {
+func (s *jsScope) jsAlgorithm(api string, args []js.Expression) string {
 	index := 0
 	switch api {
 	case "pbkdf2", "pbkdf2Sync":
@@ -125,10 +147,11 @@ func jsAlgorithm(api string, args []js.Expression) string {
 			return ""
 		}
 	}
+	s, arg := s.algorithmArg(args[index])
 	if strings.HasPrefix(api, "subtle.") && api != "subtle.exportKey" {
-		return webAlgorithm(api, args[index])
+		return s.webAlgorithm(api, arg)
 	}
-	name := strings.ToLower(jsLiteral(args[index]))
+	name := strings.ToLower(jsLiteral(arg))
 	switch api {
 	case "createHash", "hash", "createHmac", "createSign", "createVerify", "sign", "verify":
 		return knownAlgorithm(api, name)
@@ -201,9 +224,9 @@ func (v jsRef) cryptoJSMember(key string) jsRef {
 	return jsRef{}
 }
 
-func (v jsRef) describe(args []js.Expression) (string, string) {
+func (v jsRef) describe(scope *jsScope, args []js.Expression) (string, string) {
 	if v.provider != "crypto-js" {
-		return jsAlgorithm(v.api, args), jsPurpose(v.api)
+		return scope.jsAlgorithm(v.api, args), jsPurpose(v.api)
 	}
 	if hash, ok := strings.CutPrefix(v.api, "Hmac"); ok {
 		return "HMAC-" + cryptoJSHashes[hash], purpose["hmac"]

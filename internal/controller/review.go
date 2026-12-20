@@ -120,7 +120,13 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	active := map[string]string{}
 	for _, p := range candidates {
 		if !p.Private && !p.Ignored(c, st.Suppressions, now) {
-			active[p.Key()] = repair.Digest([]any{p.Finding, p.Related, p.Files, p.Runtime})
+			// Invalidate earlier JS-only evidence for typed projects, while
+			// preserving the identity of unaffected Go and JavaScript repairs.
+			basis := []any{p.Finding, p.Related, p.Files, p.Runtime}
+			if p.TypeScript {
+				basis = append(basis, "typescript")
+			}
+			active[p.Key()] = repair.Digest(basis)
 		}
 	}
 	st.Status = "reconciliation_failed"
@@ -266,7 +272,11 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		body := fmt.Sprintf("**Scope** %s · **Mechanism** %s · **Evidence** %s\n\n%s\n\nEvidence basis: %s\n\nBaseline: `%s`. Validation profile: `%s`.", f.Scope, f.Mechanism, rec.Evidence, f.Description, f.Evidence, st.SHA, job.Profile())
 		if job.Runtime != "" {
 			label := map[string]string{"browser": "Chromium", "node": "Node.js", "both": "Node.js and Chromium"}[job.Runtime]
-			body += " Required JavaScript tests run in " + label + "."
+			if job.TypeScript {
+				body += " Both snapshots require TypeScript type checking and tests in " + label + "."
+			} else {
+				body += " Required JavaScript tests run in " + label + "."
+			}
 		}
 		if rec.Validation != nil && rec.Validation.Passed {
 			body += "\n\n" + measurement(*rec.Validation)
@@ -364,6 +374,9 @@ func measurement(r worker.Result) string {
 	rows := []string{"**Build measurements** (" + r.Toolchain + ", Linux amd64, isolated cold builds). These measure the build, not production request latency.", "", "|Version|Wall time (ms)|CPU (ms)|Peak bytes|Build artifacts (bytes)|", "|---|---:|---:|---:|---:|"}
 	if r.Runtime != "" {
 		rows[0] = "**JavaScript measurements** (" + r.Toolchain + ", Linux amd64). Samples cover isolated offline setup and syntax checks. Production request latency and network traffic remain unmeasured."
+		if r.Compiler != "" {
+			rows[0] = "**TypeScript measurements** (" + r.Toolchain + ", " + r.Compiler + ", Linux amd64). The baseline and candidate passed type checking. Samples cover offline installation, JavaScript syntax checks and TypeScript checking without emit. Test bundling, test execution and production latency are excluded."
+		}
 		rows[2] = "|Version|Wall time (ms)|CPU (ms)|Peak bytes|Installed tree (bytes)|"
 	}
 	for i, samples := range [][]worker.Sample{r.Baseline, r.Candidate} {

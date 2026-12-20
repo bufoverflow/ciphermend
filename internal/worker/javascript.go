@@ -15,7 +15,7 @@ import (
 
 var (
 	npmName         = regexp.MustCompile(`^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	jsPath          = regexp.MustCompile(`^[A-Za-z0-9_@-][A-Za-z0-9_@./-]*\.(mjs|cjs|js)$`)
+	jsPath          = regexp.MustCompile(`^[A-Za-z0-9_@-][A-Za-z0-9_@./-]*\.(mjs|cjs|js|ts|tsx|cts|mts)$`)
 	integrityPin    = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
 	nodeVersion     = regexp.MustCompile(`^node[0-9]+\.[0-9]+\.[0-9]+$`)
 	chromiumVersion = regexp.MustCompile(`^chromium[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -43,8 +43,36 @@ func validJSToolchain(runtime, toolchain string) bool {
 	return (runtime == "browser" || runtime == "both") && hasBrowser && chromiumVersion.MatchString(browser)
 }
 
-func namedModule(name string) bool {
-	return strings.HasSuffix(name, ".ciphermend.mjs") || strings.HasSuffix(name, ".test.mjs") || strings.HasSuffix(name, ".test.js")
+func ordinaryTestModule(name string) bool {
+	ext := path.Ext(name)
+	return (IsTypeScript(name) || ext == ".js" || ext == ".mjs") && strings.HasSuffix(strings.TrimSuffix(name, ext), ".test")
+}
+
+func regressionModule(name string) bool {
+	ext := path.Ext(name)
+	return (ext == ".mjs" || IsTypeScript(name)) && strings.HasSuffix(strings.TrimSuffix(name, ext), ".ciphermend")
+}
+
+func validJSPath(name string) bool {
+	return jsPath.MatchString(name) && safeName(name) && !strings.Contains(name, "/.") &&
+		!strings.Contains("/"+name+"/", "/node_modules/")
+}
+
+// ValidJSSourcePath is shared by the recipe loader and the worker. A repair
+// cannot change the test suite, declarations or package configuration.
+func ValidJSSourcePath(name string) bool {
+	if !validJSPath(name) {
+		return false
+	}
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	return (IsTypeScript(name) || ext == ".js" || ext == ".mjs" || ext == ".cjs") &&
+		!strings.HasSuffix(stem, ".test") && !strings.HasSuffix(stem, ".spec") && !strings.HasSuffix(stem, ".ciphermend")
+}
+
+// ValidJSTestPath restricts new tests to dedicated named regression modules.
+func ValidJSTestPath(name string) bool {
+	return regressionModule(name) && validJSPath(name)
 }
 
 func (j Job) validJS() bool {
@@ -61,11 +89,11 @@ func (j Job) validJS() bool {
 			j.From != j.Version && versionPattern.MatchString("v"+j.From) && versionPattern.MatchString("v"+j.Version) &&
 			j.Files["package.json"] != nil && j.Files["package-lock.json"] != nil
 	}
-	if j.From != "" || j.Version != "" || !regressionPattern.MatchString(j.Regression) || !namedModule(j.TestPath) || j.Files[j.TestPath] == nil {
+	if j.From != "" || j.Version != "" || !regressionPattern.MatchString(j.Regression) || !ValidJSTestPath(j.TestPath) || j.Files[j.TestPath] == nil {
 		return false
 	}
 	for name := range j.Files {
-		if !jsPath.MatchString(name) || strings.Contains(name, "/.") || namedModule(name) != (name == j.TestPath) {
+		if name != j.TestPath && !ValidJSSourcePath(name) || IsTypeScript(name) && !j.TypeScript {
 			return false
 		}
 	}
@@ -77,13 +105,14 @@ type jsPlan struct {
 	Path       string   `json:"path"`
 	Regression string   `json:"regression"`
 	Runtime    string   `json:"runtime"`
+	TypeScript bool     `json:"typescript,omitempty"`
 	script     string
 }
 
 // npm ci is limited to an offline, integrity-pinned registry graph. Local
 // files, Git URLs, workspaces and repository npm configuration are unsupported.
 func javascriptPlan(s snapshot, j Job, version string) (jsPlan, error) {
-	plan := jsPlan{Modules: []string{}, Path: j.TestPath, Regression: j.Regression}
+	plan := jsPlan{Modules: []string{}, Path: j.TestPath, Regression: j.Regression, TypeScript: j.TypeScript}
 	var pkg struct {
 		Scripts                                                               map[string]string
 		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
@@ -132,8 +161,8 @@ func javascriptPlan(s snapshot, j Job, version string) (jsPlan, error) {
 		if strings.Contains("/"+name+"/", "/node_modules/") || strings.HasSuffix(name, "/package.json") || strings.HasSuffix(name, "/package-lock.json") {
 			return plan, errSource
 		}
-		if name == j.TestPath || strings.HasSuffix(name, ".ciphermend.mjs") || plan.script == "" && namedModule(name) {
-			if !jsPath.MatchString(name) || len(plan.Modules) >= 100 {
+		if name == j.TestPath || regressionModule(name) || plan.script == "" && ordinaryTestModule(name) {
+			if !validJSPath(name) || IsTypeScript(name) && !j.TypeScript || len(plan.Modules) >= 100 {
 				return plan, errSource
 			}
 			plan.Modules = append(plan.Modules, name)
@@ -178,17 +207,22 @@ var jsHarness string
 // the repository. The only argument contains selected paths and the test name.
 var jsTestScript = jsSetup + jsInstall + "\nnode --input-type=commonjs - \"$1\" <<'CIPHERMEND_HARNESS'\n" + jsHarness + "\nCIPHERMEND_HARNESS\n"
 
-const jsMeasureScript = jsSetup + `
+const jsMeasureStart = jsSetup + `
 start=$(date +%s%N)
 ` + jsInstall + `
 find . -name node_modules -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 > /tmp/sources
 xargs -0 -r -n1 node --check </tmp/sources >/dev/null
+`
+
+const jsMeasureEnd = `
 end=$(date +%s%N)
 peak=$(cat /sys/fs/cgroup/memory.peak)
 cpu=$(awk '$1=="usage_usec"{print $2}' /sys/fs/cgroup/cpu.stat)
 size=$(du -sb . | cut -f1)
-printf 'node%s %d %s %s %s\n' "$(node -p process.versions.node)" "$((end-start))" "$cpu" "$peak" "$size"
+printf 'node%s%s %d %s %s %s\n' "$(node -p process.versions.node)" "${compiler:-}" "$((end-start))" "$cpu" "$peak" "$size"
 `
+
+const jsMeasureScript = jsMeasureStart + jsMeasureEnd
 
 func validateJS(ctx context.Context, base, candidate snapshot, j Job, run executor, r *Result) error {
 	before, err := base.encode()
@@ -271,6 +305,9 @@ func validateJS(ctx context.Context, base, candidate snapshot, j Job, run execut
 				r.Runtimes = append(r.Runtimes, report.Runtime)
 			}
 		}
+	}
+	if j.TypeScript {
+		return measureTypeScript(ctx, j, plan, run, r, before, after)
 	}
 	return measure(ctx, j, run, r, before, after, jsMeasureScript)
 }

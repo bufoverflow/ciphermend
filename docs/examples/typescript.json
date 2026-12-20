@@ -1,0 +1,18 @@
+[
+  {
+    "id": "tsx-view",
+    "title": "Display the SHA-256 digest of the selected byte range",
+    "scope": "integration",
+    "mechanism": "usage-repair",
+    "runtime": "both",
+    "path": "badge.tsx",
+    "original_sha256": "6fc553b4137dd2d4d2a518bad6f18ab4624f43f62817cbd1d9ee6f2d72fb13b6",
+    "replacement": "/** @jsx render */\nimport { render, type Badge } from './view'\n\nfunction Digest({ hex }: { hex: string }): Badge {\n  return { label: 'SHA-256', text: hex }\n}\n\n// Display the SHA-256 digest of exactly the selected bytes.\nexport async function digestBadge(bytes: Uint8Array<ArrayBuffer>): Promise<Badge> {\n  const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes)\n  const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')\n  return <Digest hex={hex} />\n}\n",
+    "test_path": "tests/view.ciphermend.ts",
+    "test": "import { digestBadge } from '../badge'\n\nexport async function TestSelectedBytes(): Promise<void> {\n  const bytes = new TextEncoder().encode('[abc]').subarray(1, 4)\n  const badge = await digestBadge(bytes)\n  if (badge.text !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {\n    throw new Error('badge must exclude bytes outside the selected range')\n  }\n}\n",
+    "regression": "TestSelectedBytes",
+    "basis": "The badge promises the digest of the selected bytes. A subarray containing abc must render the standard SHA-256 digest of abc, even when the backing buffer contains other bytes.",
+    "compatibility": "Whole-buffer badges stay the same. Refresh cached badges generated from partial views.",
+    "recovery": "Restore the previous component and its matching cached badges if clients depend on the old display."
+  }
+]

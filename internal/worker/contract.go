@@ -22,6 +22,7 @@ type Job struct {
 	From       string            `json:"from,omitempty"`
 	Version    string            `json:"version,omitempty"`
 	Runtime    string            `json:"runtime,omitempty"`
+	TypeScript bool              `json:"typescript,omitempty"`
 	TestPath   string            `json:"test_path,omitempty"`
 	Regression string            `json:"regression,omitempty"`
 	Limits     Limits            `json:"limits"`
@@ -64,6 +65,7 @@ type Result struct {
 	Runtime    string            `json:"runtime,omitempty"`
 	Runtimes   []string          `json:"runtimes,omitempty"`
 	Toolchain  string            `json:"toolchain,omitempty"`
+	Compiler   string            `json:"compiler,omitempty"`
 	Regression string            `json:"regression,omitempty"`
 	Baseline   []Sample          `json:"baseline,omitempty"`
 	Candidate  []Sample          `json:"candidate,omitempty"`
@@ -91,7 +93,7 @@ func (j Job) valid() bool {
 	if j.Runtime != "" {
 		return j.validJS()
 	}
-	if j.TestPath != "" {
+	if j.TestPath != "" || j.TypeScript {
 		return false
 	}
 	if j.Module != "" {
@@ -132,6 +134,9 @@ func CheckResult(j Job, r Result) error {
 		if _, ok := j.Files[name]; !ok && (j.Runtime != "" || j.Module == "" || name != "go.sum" || !hasChecksum(data, j.Module, j.Version)) {
 			return errContract
 		}
+	}
+	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {
+		return errMeasurement
 	}
 	if j.Runtime != "" {
 		if !validJSToolchain(j.Runtime, r.Toolchain) {

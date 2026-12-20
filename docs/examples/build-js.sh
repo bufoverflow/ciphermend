@@ -3,7 +3,7 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 repo=localhost/ciphermend-js
-tag=$repo:playwright-1.66.0
+tag=$repo:playwright-1.66.0-ts6
 docker buildx build --platform=linux/amd64 --provenance=false \
   --load --tag "$tag" "$root/tools/js-image" >&2
 refs=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag")

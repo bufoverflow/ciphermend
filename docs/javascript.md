@@ -30,7 +30,7 @@ The result should contain `"state": "validated"`, toolchain versions and `"runti
 - The parser handles `.js`, `.mjs`, `.cjs`, plain JavaScript in `.jsx`, and inline script elements in `.html` and `.htm`. Source maps and external scripts are never fetched.
 - It resolves selected static ES module and CommonJS imports, aliases, destructuring, and lexical shadows. It recognizes Node crypto APIs, Web Crypto globals and selected `crypto-js` imports. Object arguments can supply an algorithm name, hash or AES length. Dynamic choices may leave the algorithm unknown.
 - An observation includes the provider, API, location, purpose and enclosing function when known. Reports and CycloneDX exports exclude argument values, keys and source snippets. The same code can run in several environments, so a global `crypto` reference alone does not establish where it runs.
-- Scripts are bounded to 256 KiB each, with additional limits on nesting, syntax and syntax tree size. Large bundles, JSX markup, dynamic loading, generated code, cross-script bindings and event attributes can leave gaps. Check the coverage report. TypeScript uses the separate lexical scanner.
+- Scripts are bounded to 256 KiB each, with additional limits on nesting, syntax and syntax tree size. Large bundles, JSX markup in plain JS, dynamic loading, generated code, cross-script bindings and event attributes can leave gaps. Check the coverage report. [TypeScript and TSX](typescript.md) use the same provider analysis after type erasure.
 
 ## Choose a validation environment
 
@@ -48,9 +48,9 @@ validation:
 | `browser` | Headless Chromium using a secure virtual origin and at least one named browser test module. |
 | `both` | Both environments. This is the default. |
 
-A recipe can require additional environments. For example, a dual-runtime recipe still requires both on a Node-only repository. Select `js-linux-amd64-v1` instead of `auto` to limit validation to JavaScript. A mismatched profile blocks the repair.
+A recipe can require additional environments. For example, a dual-runtime recipe still requires both on a Node-only repository. Select `js-linux-amd64-v1` instead of `auto` to limit validation to JavaScript and TypeScript. A mismatched profile blocks the repair.
 
-If `package.json` defines `scripts.test`, the worker runs `npm --offline --ignore-scripts test` separately on each snapshot, including for browser projects. npm skips pretest, posttest and dependency install hooks. The test itself runs untrusted repository code inside the isolated container. All `*.ciphermend.mjs` modules export named `Test*` functions. Without a test script the worker also discovers `*.test.js` and `*.test.mjs` named tests. Use native browser ESM and relative imports. Chromium receives modules from the snapshot through Playwright routing. Bundlers, transpilers, live websites, Firefox and Safari are outside this profile.
+If `package.json` defines `scripts.test`, the worker runs `npm --offline --ignore-scripts test` separately on each snapshot, including for browser projects. npm skips pretest, posttest and dependency install hooks. The test itself runs untrusted repository code inside the isolated container. All `*.ciphermend.mjs` modules export named `Test*` functions. Without a test script the worker also discovers `*.test.js` and `*.test.mjs` named tests. Use native browser ESM and relative imports for plain JavaScript. Chromium receives modules through Playwright routing. In typed projects the worker bundles the named tests and runs additional compiler checks. Live websites, Firefox and Safari are outside this profile.
 
 For a source repair, provide an operator-reviewed JSON bundle outside the scanned checkout. Set `runtime`, a single `.js`, `.mjs` or `.cjs` path, its exact original SHA-256, replacement content and a new `*.ciphermend.mjs` regression module. Choose `integration` for usage changes or workarounds and `core-library` for implementation repairs. Include compatibility and recovery guidance. See [the example](examples/webcrypto.json) and [the worker contract](../internal/worker/README.md).
 

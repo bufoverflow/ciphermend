@@ -45,8 +45,33 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const write = fs.writeSync.bind(fs, 1);
 const encode = JSON.stringify;
-const root = process.cwd();
+let root = process.cwd();
 const plan = JSON.parse(process.argv[2]);
+
+// Bundle only in typed projects. Use controlled output names and keep the
+// original regression identity independent of import resolution or tsconfig.
+function bundleTests() {
+  const { execFileSync } = require('node:child_process');
+  const out = fs.mkdtempSync('/tmp/ciphermend-tests-');
+  const args = [
+    '--bundle', '--format=esm', '--platform=' + plan.runtime, '--target=es2022',
+    '--outdir=' + out, '--out-extension:.js=.mjs', '--log-level=error'
+  ];
+  if (!fs.existsSync('tsconfig.json')) args.push('--jsx=automatic');
+  if (plan.runtime === 'node') {
+    // CommonJS dependencies can require Node builtins inside the ESM bundle.
+    args.push('--banner:js=import {createRequire as __cmRequire} from "node:module";const require=__cmRequire(import.meta.url);');
+  }
+  plan.modules = plan.modules.map((file, index) => {
+    const entry = 'test-' + index;
+    args.push(entry + '=./' + file);
+    const modulePath = entry + '.mjs';
+    if (plan.path === file) plan.path = modulePath;
+    return modulePath;
+  });
+  execFileSync('/opt/harness/node_modules/@esbuild/linux-x64/bin/esbuild', args, { stdio: 'ignore' });
+  root = out;
+}
 
 async function inBrowser() {
   const { chromium } = require('/opt/harness/node_modules/playwright-core');
@@ -89,6 +114,7 @@ async function inBrowser() {
 }
 
 async function main() {
+  if (plan.typescript && plan.modules.length) bundleTests();
   if (plan.runtime === 'browser') return inBrowser();
   if (plan.runtime !== 'node') throw new Error('bad runtime');
   const toolchain = 'node' + process.versions.node;

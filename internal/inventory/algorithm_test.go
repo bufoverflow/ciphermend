@@ -3,6 +3,7 @@ package inventory
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -76,12 +77,13 @@ func untrusted(mac other,key []byte) { mac.New(digest.New,key) }
 	}
 }
 
-func TestLexicalAlgorithmLiterals(t *testing.T) {
+func TestSourceAlgorithmLiterals(t *testing.T) {
 	for _, tc := range []struct {
 		file, source string
 		want         []string
 	}{
 		{"client.ts", `// createHash("sha256")
+import crypto, {createHash, createHmac, pbkdf2Sync} from 'node:crypto'
 const x = 'createHmac("sha256", key)'
 crypto.createHash("SHA256")
 crypto.createHmac('sha512', "SECRET-KEY")
@@ -95,7 +97,7 @@ createHash('sha256' + selector)
 createHmac(variable, 'sha1')
 createHash("SECRET-ALGORITHM")
 pbkdf2Sync('sha256', salt, iterations, size, algorithm)
-`, []string{"SHA-256", "HMAC-SHA-512", "AES-256-GCM", "SHA-256", "Ed25519", "HMAC", "", "", "", "", ""}},
+`, []string{"SHA-256", "HMAC-SHA-512", "AES-256-GCM", "SHA-256", "Ed25519", "HMAC", "AES-GCM", "", "", "", ""}},
 		{"server.py", `# hashlib.new('sha256')
 hashlib.new('sha3_256', b"SECRET-INPUT")
 hashlib.pbkdf2_hmac("sha256", pw, salt, iterations)
@@ -114,8 +116,12 @@ hashlib.new(name)
 			if len(r.Uses) != len(tc.want) || len(r.Findings) != 0 {
 				t.Fatalf("unexpected observations %+v", r)
 			}
+			evidence := "possible call by name"
+			if tc.file == "client.ts" {
+				evidence = "TypeScript AST matched a static module import"
+			}
 			for i, u := range r.Uses {
-				if u.Algorithm != tc.want[i] || u.Evidence != "possible call by name" {
+				if u.Algorithm != tc.want[i] || !strings.HasPrefix(u.Evidence, evidence) {
 					t.Errorf("%d: %+v", i, u)
 				}
 				j, _ := json.Marshal(u)

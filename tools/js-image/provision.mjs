@@ -30,6 +30,30 @@ install('/opt/harness', [{
     tarball: 'https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz',
     integrity: 'sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=='
   }
+}, {
+  name: 'typescript', version: '6.0.3',
+  dist: {
+    tarball: 'https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz',
+    integrity: 'sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=='
+  }
+}, {
+  name: '@esbuild/linux-x64', version: '0.28.2',
+  dist: {
+    tarball: 'https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz',
+    integrity: 'sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ=='
+  }
+}, {
+  name: '@types/node', version: '26.6.12',
+  dist: {
+    tarball: 'https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz',
+    integrity: 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='
+  }
+}, {
+  name: 'undici-types', version: '8.9.0',
+  dist: {
+    tarball: 'https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz',
+    integrity: 'sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=='
+  }
 }], '/tmp/toolcache')
 mkdirSync('/opt/npm-cache', { recursive: true })
 for (const archive of archives) {

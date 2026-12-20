@@ -54,6 +54,8 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 	}
 	if j.Runtime == "" {
 		r.Summary = "Go tests and cold build measurements passed on Linux/amd64 with cgo disabled"
+	} else if j.TypeScript {
+		r.Summary = "TypeScript type checks, runtime tests and cold installation measurements passed on Linux/amd64"
 	} else {
 		r.Summary = "JavaScript tests and cold installation and syntax checks passed on Linux/amd64"
 	}
@@ -118,19 +120,31 @@ func validateGo(ctx context.Context, base, candidate snapshot, j Job, run execut
 	return measure(ctx, j, run, r, before, after, measureScript)
 }
 
-func measure(ctx context.Context, j Job, run executor, r *Result, before, after []byte, script string) error {
+func measure(ctx context.Context, j Job, run executor, r *Result, before, after []byte, script string, args ...string) error {
+	var checkedWith string
 	for range repeats {
-		for _, trial := range []struct {
+		for side, trial := range []struct {
 			source  []byte
 			samples *[]Sample
 		}{{before, &r.Baseline}, {after, &r.Candidate}} {
-			out, code, err := run(ctx, j.Image, trial.source, script)
+			out, code, err := run(ctx, j.Image, trial.source, script, args...)
 			if err != nil {
 				return err
 			}
 			var sample Sample
 			var version string
 			_, err = fmt.Sscan(string(out), &version, &sample.LatencyNS, &sample.CPUMicrosec, &sample.PeakBytes, &sample.ArtifactBytes)
+			if j.TypeScript {
+				if code != 0 {
+					return fmt.Errorf("%s TypeScript type check or offline build failed", []string{"baseline", "candidate"}[side])
+				}
+				var compiler string
+				version, compiler, _ = strings.Cut(version, "+")
+				if !tsCompiler.MatchString(compiler) || checkedWith != "" && checkedWith != compiler {
+					return errMeasurement
+				}
+				checkedWith = compiler
+			}
 			if r.Toolchain == "" {
 				r.Toolchain = version
 			}
@@ -141,6 +155,7 @@ func measure(ctx context.Context, j Job, run executor, r *Result, before, after 
 			*trial.samples = append(*trial.samples, sample)
 		}
 	}
+	r.Compiler = checkedWith
 	return nil
 }
 

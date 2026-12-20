@@ -160,9 +160,9 @@ func TestJSUnsupportedAndBounded(t *testing.T) {
 	write(t, root, "component.jsx", "export const page = <Page token='PRIVATE'>{crypto.randomUUID()}</Page>")
 	write(t, root, "deep.js", strings.Repeat("(", maxJSDepth+1)+"crypto.randomUUID()"+strings.Repeat(")", maxJSDepth+1))
 	write(t, root, "huge.js", strings.Repeat(" ", maxJSFile+1))
-	write(t, root, "client.ts", "const x: string = createHash('sha256');")
+	write(t, root, "client.ts", "import {createHash} from 'node:crypto'; const x: unknown = createHash('sha256');")
 	r := scan(t, root, Options{})
-	if len(r.Uses) != 1 || r.Uses[0].Path != "client.ts" || r.Uses[0].Evidence != "possible call by name" || r.Coverage.Failed != 4 || r.Coverage.Completed != 1 {
+	if len(r.Uses) != 1 || r.Uses[0].Path != "client.ts" || !strings.Contains(r.Uses[0].Evidence, "TypeScript AST") || r.Coverage.Failed != 4 || r.Coverage.Completed != 1 {
 		t.Fatal(r)
 	}
 	gaps := strings.Join(r.Gaps, "\n")

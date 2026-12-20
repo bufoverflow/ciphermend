@@ -12,3 +12,4 @@ COPY --from=fetch /opt/npm-cache/ /opt/npm-cache/
 USER 65534:65534
 WORKDIR /tmp
 RUN --network=none node -e 'const fs=require("node:fs"); const {chromium}=require("/opt/harness/node_modules/playwright-core"); fs.accessSync(chromium.executablePath(),fs.constants.X_OK)'
+RUN --network=none node /opt/harness/node_modules/typescript/bin/tsc --version && /opt/harness/node_modules/@esbuild/linux-x64/bin/esbuild --version

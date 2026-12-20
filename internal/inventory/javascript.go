@@ -55,17 +55,22 @@ func jsBudget(data []byte) bool {
 type jsOptions struct {
 	module bool
 	inline bool
+	typed  *tsSource
 }
 
 func (r *Report) javascript(ctx context.Context, name string, data []byte, mode jsOptions) (err error) {
+	language := "JavaScript"
+	if mode.typed != nil {
+		language = "TypeScript"
+	}
 	if !jsBudget(data) {
-		r.Gaps = append(r.Gaps, name+": JavaScript source exceeds parser limits or is not UTF-8")
+		r.Gaps = append(r.Gaps, name+": "+language+" source exceeds parser limits or is not UTF-8")
 		return errJS
 	}
 	defer func() {
 		// Do not expose parser diagnostics or partial observations.
 		if recover() != nil {
-			r.Gaps = append(r.Gaps, name+": JavaScript parser stopped on unsupported input")
+			r.Gaps = append(r.Gaps, name+": "+language+" parser stopped on unsupported input")
 			err = errJS
 		}
 	}()
@@ -75,11 +80,15 @@ func (r *Report) javascript(ctx context.Context, name string, data []byte, mode 
 	}
 	program, err := parser.ParseFile(nil, "", data, 0, opts...)
 	if err != nil {
-		r.Gaps = append(r.Gaps, name+": unsupported or invalid JavaScript syntax (including JSX markup)")
+		gap := name + ": unsupported or invalid JavaScript syntax (including JSX markup)"
+		if mode.typed != nil {
+			gap = name + ": unsupported JavaScript syntax after TypeScript transformation"
+		}
+		r.Gaps = append(r.Gaps, gap)
 		return errJS
 	}
 	scan := jsScan{ctx: ctx, inline: mode.inline}
-	root := jsRoot(mode.inline)
+	root := jsRoot(mode)
 	for _, st := range program.Body {
 		scan.walk(root, st)
 	}
@@ -87,7 +96,7 @@ func (r *Report) javascript(ctx context.Context, name string, data []byte, mode 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		r.Gaps = append(r.Gaps, name+": JavaScript AST exceeded traversal limits or used dynamic scope")
+		r.Gaps = append(r.Gaps, name+": "+language+" AST exceeded traversal limits or used dynamic scope")
 		return errJS
 	}
 	// Bind all declarations first, including those below a call. A local
@@ -107,20 +116,27 @@ func (r *Report) javascript(ctx context.Context, name string, data []byte, mode 
 		if ref.api == "" {
 			continue
 		}
-		algorithm, purpose := ref.describe(q.call.ArgumentList)
+		algorithm, purpose := ref.describe(q.scope, q.call.ArgumentList)
 		pos := program.File.Position(int(q.call.Idx0()) - 1)
-		evidence := "JavaScript AST matched a static module import and direct call"
+		if mode.typed != nil {
+			var ok bool
+			if pos.Line, pos.Column, ok = mode.typed.original(pos.Line, pos.Column); !ok {
+				r.Gaps = append(r.Gaps, name+": missing original TypeScript source position")
+				return errJS
+			}
+		}
+		evidence := language + " AST matched a static module import and direct call"
 		if ref.provider == "Web Crypto" {
-			evidence = "JavaScript AST matched an unshadowed Web Crypto global and direct call"
+			evidence = language + " AST matched an unshadowed Web Crypto global and direct call"
 		}
 		if mode.inline {
 			evidence += " (inline HTML script)"
 		}
-		uses = append(uses, Use{Path: name, Line: pos.Line, Column: pos.Column, Language: "JavaScript", Provider: ref.provider,
+		uses = append(uses, Use{Path: name, Line: pos.Line, Column: pos.Column, Language: language, Provider: ref.provider,
 			API: ref.api, Algorithm: algorithm, Purpose: purpose, Consumer: q.scope.consumer, Evidence: evidence})
 	}
 	r.Uses = append(r.Uses, uses...)
-	r.Gaps = append(r.Gaps, "JavaScript AST covers direct built-in and crypto-js calls with static aliases. Runtime overrides, wrappers, dynamic imports, computed members and algorithm arguments may be unresolved.")
+	r.Gaps = append(r.Gaps, language+" AST covers direct built-in and crypto-js calls with static aliases. Runtime overrides, wrappers, dynamic imports, computed members and algorithm arguments may be unresolved.")
 	return nil
 }
 
@@ -178,22 +194,28 @@ type jsScope struct {
 // A binding holds an import or an initializer plus a destructuring path.
 // Unresolved names still reserve a slot to shadow outer declarations.
 type jsBinding struct {
-	ref   jsRef
-	init  js.Expression
-	scope *jsScope
-	path  []string
+	ref      jsRef
+	init     js.Expression
+	scope    *jsScope
+	path     []string
+	constant bool
 }
 
-func jsRoot(inline bool) *jsScope {
+func jsRoot(mode jsOptions) *jsScope {
 	globals := &jsScope{names: map[string]*jsBinding{}}
 	for _, name := range []string{"window", "globalThis", "self"} {
 		globals.names[name] = &jsBinding{ref: jsRef{namespace: "global"}}
 	}
 	globals.names["crypto"] = &jsBinding{ref: jsRef{provider: "Web Crypto", namespace: "webcrypto"}}
-	if inline {
+	if mode.inline {
 		return globals.function("inline script")
 	}
 	globals.names["require"] = &jsBinding{ref: jsRef{namespace: "require"}}
+	if mode.typed != nil {
+		for _, shadow := range mode.typed.shadows {
+			delete(globals.names, shadow)
+		}
+	}
 	return globals.function("module initialization")
 }
 

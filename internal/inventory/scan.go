@@ -46,6 +46,9 @@ type Coverage struct {
 	Failed      int `json:"failed"`
 	Excluded    int `json:"excluded"`
 	Unsupported int `json:"unsupported"`
+	// Count runtime TS sources even when parsing fails. Repairs still require
+	// TypeScript checks for these repositories.
+	TypeScript int `json:"typescript,omitempty"`
 }
 
 type Use struct {
@@ -179,7 +182,14 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 			kind = entry.Name()
 		default:
 			switch kind {
-			case ".go", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
+			case ".ts", ".tsx", ".mts", ".cts":
+				if strings.HasSuffix(strings.ToLower(name), ".d"+kind) {
+					r.Coverage.Excluded++
+					r.Gaps = append(r.Gaps, "TypeScript declaration files excluded from runtime inventory.")
+					return nil
+				}
+				r.Coverage.TypeScript++
+			case ".go", ".js", ".cjs", ".mjs", ".jsx", ".html", ".htm", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
 			default:
 				r.Coverage.Unsupported++
 				switch kind {
@@ -207,6 +217,8 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 				err = r.goSource(name, data)
 			case ".js", ".mjs", ".cjs", ".jsx":
 				err = r.javascript(ctx, name, data, jsOptions{module: kind != ".cjs"})
+			case ".ts", ".tsx", ".mts", ".cts":
+				err = r.typescript(ctx, name, data, kind == ".tsx")
 			case ".html", ".htm":
 				err = r.htmlSource(ctx, name, data)
 			default:

@@ -28,6 +28,7 @@ jobs:
       - run: go test -C examples/interop ./...
       - run: go run ./cmd/ciphermend scan -root examples/interop -recipes docs/examples/interop.json
       - run: go run ./cmd/ciphermend scan -root examples/javascript -recipes docs/examples/webcrypto.json -config examples/javascript/.github/ciphermend.yml
+      - run: go run ./cmd/ciphermend scan -root examples/typescript -recipes docs/examples/typescript.json -config examples/typescript/.github/ciphermend.yml
       - name: Exercise the offline Docker worker
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -52,12 +53,14 @@ jobs:
           set-host: true
           daemon-config: |
             {"features":{"containerd-snapshotter":true}}
-      - name: Validate JavaScript repairs in offline containers
+      - name: Validate JavaScript and TypeScript repairs in offline containers
         run: |
           set -euo pipefail
           export CIPHERMEND_DOCKER_HOST="$DOCKER_HOST"
           image=$(sh docs/examples/build-js.sh)
           export CIPHERMEND_TEST_DOCKER=1 CIPHERMEND_JS_IMAGE="$image"
-          go test -p 1 -count=1 -v -run '^TestDocker(JavaScript|NPMReview)$' ./internal/worker ./internal/controller
+          go test -p 1 -count=1 -v -run '^TestDocker(JavaScript|NPMReview|TypeScript|TypeScriptReview)$' ./internal/worker ./internal/controller
           go run ./cmd/ciphermend validate -root examples/javascript -config examples/javascript/.github/ciphermend.yml -recipes docs/examples/webcrypto.json -js-image "$image" |
             jq -e '.repairs | length == 1 and .[0].state == "validated" and .[0].validation.runtimes == ["node","browser"]'
+          go run ./cmd/ciphermend validate -root examples/typescript -config examples/typescript/.github/ciphermend.yml -recipes docs/examples/typescript.json -js-image "$image" |
+            jq -e '.repairs | length == 1 and .[0].typescript and .[0].state == "validated" and .[0].validation.runtimes == ["node","browser"] and .[0].validation.compiler == "typescript6.0.3+esbuild0.28.2"'

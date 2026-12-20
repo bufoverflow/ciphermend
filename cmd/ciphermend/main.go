@@ -77,13 +77,14 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 }
 
 type proposal struct {
-	Key     string         `json:"key"`
-	Finding string         `json:"finding"`
-	Related []string       `json:"related,omitempty"`
-	State   string         `json:"state"`
-	Release string         `json:"release_notes"`
-	Runtime string         `json:"runtime,omitempty"`
-	Result  *worker.Result `json:"validation,omitempty"`
+	Key        string         `json:"key"`
+	Finding    string         `json:"finding"`
+	Related    []string       `json:"related,omitempty"`
+	State      string         `json:"state"`
+	Release    string         `json:"release_notes"`
+	Runtime    string         `json:"runtime,omitempty"`
+	TypeScript bool           `json:"typescript,omitempty"`
+	Result     *worker.Result `json:"validation,omitempty"`
 }
 
 func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
@@ -95,7 +96,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	npmCatalog := fs.String("npm-catalog", "", "trusted JSON array of pinned npm release metadata")
 	format := fs.String("format", "json", "json or cbom (scan only)")
 	image := fs.String("image", standardImage, "preloaded digest-pinned Go image (validate only)")
-	jsImage := fs.String("js-image", "", "preloaded digest-pinned JavaScript image (validate only)")
+	jsImage := fs.String("js-image", "", "preloaded digest-pinned JavaScript and TypeScript image (validate only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -165,7 +166,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	plans := []proposal{}
 	failed := false
 	for _, p := range candidates {
-		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned", Runtime: p.Runtime}
+		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned", Runtime: p.Runtime, TypeScript: p.TypeScript}
 		for _, f := range p.Related {
 			item.Related = append(item.Related, f.ID)
 		}
@@ -184,7 +185,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 			if job.Image == "" || c.Validation.Profile != "auto" && c.Validation.Profile != job.Profile() {
 				failed = true
 				item.State = "blocked"
-				item.Result = &worker.Result{Profile: job.Profile(), Runtime: job.Runtime, Summary: "Supply the matching validation profile and digest-pinned worker image. JavaScript requires -js-image."}
+				item.Result = &worker.Result{Profile: job.Profile(), Runtime: job.Runtime, Summary: "Supply the matching validation profile and digest-pinned worker image. JavaScript and TypeScript require -js-image."}
 				break
 			}
 			result, err := worker.Run(ctx, *root, job)
