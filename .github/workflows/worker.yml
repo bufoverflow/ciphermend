@@ -10,6 +10,9 @@ on:
       job_id:
         required: true
         type: string
+      javascript:
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -21,6 +24,8 @@ jobs:
     env:
       # Set these in this trusted workflow before pinning its commit.
       CIPHERMEND_URL: https://controller.example.org
+      # Use the same pullable repository@sha256 digest as controller.js_image.
+      CIPHERMEND_JS_IMAGE: ''
       CIPHERMEND_IMAGE: docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
     steps:
       - name: Fetch the exact reusable workflow commit
@@ -54,7 +59,14 @@ jobs:
           go build -mod=readonly -o "$RUNNER_TEMP/worker" ./cmd/ciphermend-worker
       - name: Preload approved image
         shell: bash
-        run: docker pull --platform=linux/amd64 "$CIPHERMEND_IMAGE"
+        env:
+          JAVASCRIPT: ${{ inputs.javascript }}
+        run: |
+          set -euo pipefail
+          image="$CIPHERMEND_IMAGE"
+          if [[ "$JAVASCRIPT" == true ]]; then image="$CIPHERMEND_JS_IMAGE"; fi
+          [[ "$image" =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform=linux/amd64 "$image"
       - name: Validate controller snapshot
         shell: bash
         env:

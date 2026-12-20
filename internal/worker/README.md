@@ -1,6 +1,7 @@
-# Go validation workers
+# Go and JavaScript validation workers
 
-Hosted and Actions supervisors use the same `go-linux-amd64-v1` profile.
+Hosted and Actions supervisors share the `go-linux-amd64-v1` and
+`js-linux-amd64-v1` profiles.
 The controller supplies a pinned source snapshot, candidate files, immutable
 job digest, image digest, and optional resource limits. Each attempt gets a
 fresh job ID. Only the controller decides whether to publish a change.
@@ -18,8 +19,17 @@ CIPHERMEND_TEST_DOCKER=1 go test -count=1 -timeout=33m -run '^TestDocker' ./inte
 ```
 
 The image above is Go 1.25.14 on Debian Bookworm. It handles standard-library
-projects. The dependency test supplies an isolated proxy fixture containing
+projects. The Go dependency test supplies an isolated proxy fixture containing
 two synthetic versions of one module. No test needs a GitHub or model token.
+
+For JavaScript, the [image builder](../../docs/examples/build-js.sh) prepares a
+reviewed Node, Playwright and Chromium image with a local npm cache. Building
+the image needs network access. Test containers always run offline.
+
+```sh
+export CIPHERMEND_JS_IMAGE="$(sh docs/examples/build-js.sh)"
+CIPHERMEND_TEST_DOCKER=1 go test -count=1 -timeout=33m -run '^TestDockerJavaScript$' ./internal/worker
+```
 
 ## Configure a worker
 
@@ -28,10 +38,13 @@ two synthetic versions of one module. No test needs a GitHub or model token.
    needs Docker access. Keep it separate from untrusted workloads and do not
    point it at a shared production daemon. A Docker container shares a kernel
    with its host. Use dedicated hosts or VMs per trust boundary.
+   For a custom local engine set `CIPHERMEND_DOCKER_HOST` in the trusted
+   supervisor environment to a Unix socket such as `unix:///tmp/docker.sock`.
+   Only the Docker client receives this setting. TCP and SSH endpoints are rejected.
 2. Choose an image by repository and SHA-256 manifest digest in the controller's
-   `image` setting. Preload it for hosted validation. The worker never pulls an
+   `image` setting for Go or `js_image` for JavaScript. Preload it for hosted validation. The worker never pulls an
    image itself. Select a trusted image without embedded credentials or volumes.
-   It must provide Go, a POSIX shell, tar, awk, xargs, cmp and GNU coreutils.
+   Each image must provide a POSIX shell, tar, awk, xargs, cmp and GNU coreutils.
 3. For dependencies, build an image with the complete reviewed baseline and
    candidate graphs in a Go file proxy under `/opt/proxy`. Populate it in a
    separate trusted fetch phase with checksum verification enabled. Include
@@ -40,8 +53,9 @@ two synthetic versions of one module. No test needs a GitHub or model token.
    versions of one dependency. The worker uses `GOPROXY=file:///opt/proxy`
    and disables online checksum lookups inside the offline sandbox. The
    approved image and existing go.sum files are trust inputs.
-4. For GitHub Actions, set the HTTPS controller origin and the same immutable
-   image in the operator's [reusable workflow](../../.github/workflows/worker.yml).
+4. For GitHub Actions, set the HTTPS controller origin and the immutable
+   `CIPHERMEND_IMAGE` and/or `CIPHERMEND_JS_IMAGE` in the operator's
+   [reusable workflow](../../.github/workflows/worker.yml).
    Use an image the GitHub-hosted runner can pull by digest. Pin this workflow's
    commit both in the controller's `workflow_ref` and in the enrolled repository's
    [caller](../../docs/examples/worker.yml). Install the caller at
@@ -59,15 +73,19 @@ two synthetic versions of one module. No test needs a GitHub or model token.
    legacy or immutable default subject. Retries need a new controller dispatch.
    The job capability permits source retrieval and result submission only.
 
-## What passes
+## Isolation and limits
 
 The snapshot may contain up to 20,000 regular files, 8 MiB per file and 64 MiB
-in total. This profile covers one root Go module with cgo disabled. Workspaces,
-nested modules, vendor trees and symlinks fail validation. The supervisor streams
+in total. Symlinks fail validation. The supervisor streams
 a normalized archive to a non-root, network-disabled container with an immutable
 image and private scratch space. It never mounts a host directory or the Docker
 socket. Each command has four minutes, each validation has fifteen minutes,
 and command output is capped at 8 MiB. Raw test output stays out of service logs.
+
+## Go checks
+
+This profile covers one root Go module with cgo disabled. Workspaces,
+nested modules and vendor trees fail validation.
 
 - Dependency updates first resolve the baseline graph and verify that the
   selected module matches `from`. The candidate graph must select `version`.
@@ -85,3 +103,49 @@ and command output is capped at 8 MiB. Raw test output stays out of service logs
   for wall time and peak memory, and absolute growth for archive bytes. Missing
   or inconsistent samples block acceptance. Production request latency, protocol
   sizes, network traffic, and other platforms remain outside this workload.
+
+## JavaScript checks
+
+Select `node`, `browser`, or `both`. The worker verifies Web Crypto availability
+with a SHA-256 known answer in every selected runtime. The browser runs real
+headless Chromium. Playwright fulfills requests for a secure test origin from
+JavaScript files under the snapshot root. Use browser-native ESM and relative
+imports. There is no bundler, transpiler, or external resource fetch.
+The result records the requested `runtime` and a separate `runtimes` list
+of observed environments that met both baseline and candidate expectations.
+Browser evidence must include the Chromium version alongside Node's version.
+
+Register a new `*.ciphermend.mjs` module as the recipe's `test_path`. For
+example, the following module exports a test named `TestDigestLength`.
+
+```js
+import { digest } from './digest.mjs'
+
+export async function TestDigestLength() {
+  const result = await digest(new Uint8Array())
+  if (result.byteLength !== 32) throw new Error('Expected 32 bytes')
+}
+```
+
+- The worker injects the identical module into both snapshots. The specified
+  export must fail on the baseline and pass on the candidate in every selected
+  runtime. Signal a mismatch with `false`, an `Error`, or an `AssertionError`.
+  Module loading errors, missing exports and unrelated test failures block
+  validation.
+- All `*.ciphermend.mjs` files run their named `Test*` exports. When
+  `scripts.test` exists, the worker also executes `npm --offline --ignore-scripts
+  test` in a fresh container per snapshot. The script owns ordinary suite
+  discovery. Without that script, the worker also runs named exports from
+  `*.test.mjs` and `*.test.js`. Browser jobs require at least one named module.
+- Dependency jobs require a root package.json and package-lock.json v2 or v3.
+  The local `/opt/npm-cache` must supply all registry packages for both graphs.
+  The worker uses `npm ci --offline --ignore-scripts`, checks the installed
+  direct package's exact name and version on both sides, and accepts only the
+  two authorized files. Registry entries require SHA-512 integrity pins.
+  Workspaces, nested projects, checked-in node_modules, .npmrc, shrinkwrap
+  manifests, local packages and Git URLs fall outside this profile.
+- Three fresh samples per side measure offline setup, installation when a
+  lockfile exists, and `node --check` on project JavaScript files. The storage
+  metric is the total installed tree size in bytes. Median wall time, median
+  cgroup peak memory and total byte growth use the configured limits. These
+  measurements do not cover browser startup or production response times.

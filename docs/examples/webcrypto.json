@@ -1,0 +1,18 @@
+[
+  {
+    "id": "webcrypto-view",
+    "title": "Hash only the selected Uint8Array view",
+    "scope": "integration",
+    "mechanism": "usage-repair",
+    "runtime": "both",
+    "path": "digest.mjs",
+    "original_sha256": "402b3e51c00b5266445da6973e7bd484f6084c4e890fcbc65fc43520b6424a09",
+    "replacement": "// Contract for the browser and Node clients: accept a Uint8Array view and\n// return the lowercase SHA-256 digest of exactly the bytes in that view.\nexport async function digestHex(bytes) {\n  const raw = await globalThis.crypto.subtle.digest({ name: 'SHA-256' }, bytes)\n  return Array.from(new Uint8Array(raw), b => b.toString(16).padStart(2, '0')).join('')\n}\n",
+    "test_path": "tests/view.ciphermend.mjs",
+    "test": "import { digestHex } from '../digest.mjs'\n\nexport async function TestViewBytes() {\n  const view = new TextEncoder().encode('[abc]').subarray(1, 4)\n  const hash = await digestHex(view)\n  if (hash !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {\n    throw new Error('digest must cover only the selected bytes')\n  }\n}\n",
+    "regression": "TestViewBytes",
+    "basis": "The digestHex API accepts an array view. Check the standard SHA-256 digest of abc in a view that excludes both neighboring bytes.",
+    "compatibility": "Whole-array output is unchanged. Recompute any persisted identifiers that previously included bytes outside a view. Check clients and servers together.",
+    "recovery": "Keep the previous release available and restore the matching index snapshot if downstream clients cannot read the updated identifiers."
+  }
+]

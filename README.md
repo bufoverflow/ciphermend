@@ -4,11 +4,30 @@ Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance.
 
 Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
 
-**Status** · Pilot implementation for GitHub.com. Go is the first end-to-end repair target. The CLI works without a GitHub installation, a model key, or a running service.
+**Status** · Pilot implementation for GitHub.com. Go and [JavaScript](docs/javascript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
 
 [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-developer-spec.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
-## Try it locally
+## Try JavaScript locally
+
+Use Go 1.25 or later. This sample includes a CommonJS server and a Web Crypto client. It plans a change to hash only the selected bytes in a typed array.
+
+```sh
+go build -o bin/ciphermend ./cmd/ciphermend
+bin/ciphermend scan -root examples/javascript -recipes docs/examples/webcrypto.json
+```
+
+To run the original and repaired code in Node.js and headless Chromium, use a dedicated Docker host with Linux amd64 support, cgroup v2 and the containerd image store.
+
+```sh
+image=$(sh docs/examples/build-js.sh)
+bin/ciphermend validate -root examples/javascript -config examples/javascript/.github/ciphermend.yml \
+  -recipes docs/examples/webcrypto.json -js-image "$image"
+```
+
+Look for `"state": "validated"` and both `node` and `browser` in `validation.runtimes`. See [JavaScript setup](docs/javascript.md) for npm advisory matching, offline package updates and the worker configuration.
+
+## Try Go locally
 
 Use Go 1.25 or later. Run these commands from the Ciphermend checkout.
 
@@ -41,16 +60,17 @@ bin/ciphermend scan -root /path/to/checkout -osv
 bin/ciphermend scan -root /path/to/checkout -catalog /trusted/advisories.json
 ```
 
-The first scan is local. The second sends selected public Go module names and versions to [OSV](https://google.github.io/osv.dev/post-v1-querybatch/). The third reads a trusted JSON array of OSV records. Select one advisory source. Use `-config PATH` to apply repository policy locally. Local commands never contact a model or write to GitHub.
+The first scan is local. The second sends selected public Go module and npm package names and versions to [OSV](https://google.github.io/osv.dev/post-v1-querybatch/). The third reads a trusted JSON array of OSV records. Select one advisory source. Use `-config PATH` to apply repository policy locally. Local commands never contact a model or write to GitHub.
 
 | Surface | What Ciphermend can verify |
 | --- | --- |
 | Go source | Direct package calls, selected algorithm identities and consumers, including import aliases. Dynamic dispatch and runtime reachability remain unknown. |
-| JavaScript, TypeScript, Python, C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
+| JavaScript | Syntax trees for Node.js, Web Crypto and selected CryptoJS calls. Includes static aliases, destructuring, algorithm objects and inline HTML scripts. |
+| TypeScript, Python, C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
 | Dependencies | Go requirements, npm package-lock v2/v3 and unconditional Python requirements pins. A declared Go minimum may differ from the selected version. |
-| Automatic upgrades | Direct requirements in one root Go module, supported advisory ranges, compatible same-major target, two verified dependency graphs and tests. Matching advisories share a single change. |
-| Source changes | A trusted operator recipe can supply a Go implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
-| Resource effects | Linux/amd64 with cgo off. Three cold builds per side measure wall time, CPU, peak memory and compiled package sizes. Runtime latency, protocol traffic and persistent storage require separate evidence. |
+| Automatic upgrades | Direct requirements in a root Go module or standalone npm project. Compatible same-major target, verified graphs and tests. Matching advisories share a single change. |
+| Source changes | A trusted operator recipe can supply a Go or JavaScript implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
+| Resource effects | Three Linux/amd64 samples per side measure wall time, CPU, peak memory and bytes. Go measures cold builds with cgo off. JavaScript measures offline setup, syntax checks and installed size. Runtime traffic and persistent storage require separate evidence. |
 
 The Go advisory allowlist currently covers `golang.org/x/crypto`, `filippo.io/edwards25519`, `github.com/cloudflare/circl`, `github.com/golang-jwt/jwt/v4`, `github.com/golang-jwt/jwt/v5` and `github.com/ProtonMail/go-crypto`. The report lists exclusions, unsupported files and parsing failures. An empty findings list cannot establish that a project is secure.
 
@@ -59,7 +79,7 @@ The Go advisory allowlist currently covers `golang.org/x/crypto`, `filippo.io/ed
 1. Follow the [GitHub setup guide](docs/github.md) to register Ciphermend and grant access to selected repositories. Use a private test repository first.
 2. Copy [the repository example](docs/examples/ciphermend.yml) to `.github/ciphermend.yml` on the adopting repository’s default branch. Review the [schema](docs/schemas/ciphermend.schema.json).
 3. Configure [operator settings](docs/examples/controller.json) outside the checkout. Enter the App ID and a separate grant for each repository ID, installation ID and full name. Provision `CIPHERMEND_WEBHOOK_SECRET` and the repository token named in `api_token_env` through your secret manager. Use unique secrets of at least 24 bytes.
-4. Preload the approved validator image on a dedicated Docker host. For external dependencies, [build an image](docs/examples/build-proxy.sh) with the approved module graphs. The stock image supports the standard library example. For GitHub Actions, set up the [pinned reusable workflow and caller](docs/github.md#3-install-the-actions-caller-if-needed).
+4. Preload approved validator images on a dedicated Docker host. Set `image` for [Go](docs/examples/build-proxy.sh) and `js_image` for [JavaScript](docs/javascript.md). For GitHub Actions, set up the [pinned reusable workflow and caller](docs/github.md#3-install-the-actions-caller-if-needed).
 5. Run a single controller with a durable private directory and an HTTPS reverse proxy. The example uses loopback HTTP between proxy and service.
 
 ```sh
@@ -101,7 +121,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 
 This release uses a single writer and a local bbolt database. Protect the volume and backups. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Plan for delivery and operation records to grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. The implementation has no multi-node failover or automatic history pruning.
 
-The [developer specification](docs/ciphermend-developer-spec.md) describes a broader target. Current automated validation is limited to the Go profile above. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+The [developer specification](docs/ciphermend-developer-spec.md) describes a broader target. Automated validation covers the Go and JavaScript profiles above. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
 
 ## Development
 

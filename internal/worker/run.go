@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -21,7 +22,7 @@ func Run(ctx context.Context, root string, job Job) (Result, error) {
 }
 
 func failure(j Job, err error) Result {
-	return Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: Profile, Summary: err.Error()}
+	return Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: j.Profile(), Runtime: j.Runtime, Summary: err.Error()}
 }
 
 func validate(ctx context.Context, files snapshot, j Job, run executor) (Result, error) {
@@ -31,16 +32,38 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 	if err != nil {
 		return failure(j, err), err
 	}
-	r := Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: Profile, Files: maps.Clone(j.Files)}
+	r := Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: j.Profile(), Runtime: j.Runtime, Files: maps.Clone(j.Files)}
 	fail := func(err error) (Result, error) {
 		r.Summary = err.Error()
 		r.Files = nil
 		r.Passed = false
 		return r, err
 	}
-	before, err := base.encode()
+	if j.Runtime != "" {
+		err = validateJS(ctx, base, candidate, j, run, &r)
+	} else {
+		err = validateGo(ctx, base, candidate, j, run, &r)
+	}
 	if err != nil {
 		return fail(err)
+	}
+	r.Passed = true
+	r.Regression = j.Regression
+	if err := CheckResult(j, r); err != nil {
+		return fail(err)
+	}
+	if j.Runtime == "" {
+		r.Summary = "Go tests and cold build measurements passed on Linux/amd64 with cgo disabled"
+	} else {
+		r.Summary = "JavaScript tests and cold installation and syntax checks passed on Linux/amd64"
+	}
+	return r, nil
+}
+
+func validateGo(ctx context.Context, base, candidate snapshot, j Job, run executor, r *Result) error {
+	before, err := base.encode()
+	if err != nil {
+		return err
 	}
 	if j.Module != "" {
 		resolve := func(archive []byte, phase, want string) ([]byte, error) {
@@ -57,25 +80,25 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 		// The advisory must apply to the version actually selected by Go.
 		// Never carry sums generated for the baseline into the candidate.
 		if _, err := resolve(before, "baseline", j.From); err != nil {
-			return fail(err)
+			return err
 		}
 		src, err := candidate.encode()
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		sum, err := resolve(src, "candidate", j.Version)
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		r.Resolved = true
-		if !bytes.Equal(files["go.sum"], sum) {
+		if !bytes.Equal(base["go.sum"], sum) {
 			r.Files["go.sum"] = sum
 			candidate["go.sum"] = sum
 		}
 	}
 	after, err := candidate.encode()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	baselinePackage := ""
 	for _, input := range []struct {
@@ -84,40 +107,41 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 	}{{"baseline", before}, {"candidate", after}} {
 		out, code, err := run(ctx, j.Image, input.archive, testScript)
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		pkg, ok := suite(out, code, j.Regression, input.name == "baseline" && j.Regression != "")
 		if !ok || (input.name == "candidate" && baselinePackage != pkg) {
-			return fail(fmt.Errorf("%s test expectations unmet", input.name))
+			return fmt.Errorf("%s test expectations unmet", input.name)
 		}
 		baselinePackage = pkg
 	}
-	r.Regression = j.Regression
+	return measure(ctx, j, run, r, before, after, measureScript)
+}
+
+func measure(ctx context.Context, j Job, run executor, r *Result, before, after []byte, script string) error {
 	for range repeats {
 		for _, trial := range []struct {
 			source  []byte
 			samples *[]Sample
 		}{{before, &r.Baseline}, {after, &r.Candidate}} {
-			out, code, err := run(ctx, j.Image, trial.source, measureScript)
+			out, code, err := run(ctx, j.Image, trial.source, script)
 			if err != nil {
-				return fail(err)
+				return err
 			}
 			var sample Sample
-			var goVersion string
-			_, err = fmt.Sscan(string(out), &goVersion, &sample.LatencyNS, &sample.CPUMicrosec, &sample.PeakBytes, &sample.ArtifactBytes)
-			if err != nil || code != 0 || (r.Toolchain != "" && goVersion != r.Toolchain) {
-				return fail(errMeasurement)
+			var version string
+			_, err = fmt.Sscan(string(out), &version, &sample.LatencyNS, &sample.CPUMicrosec, &sample.PeakBytes, &sample.ArtifactBytes)
+			if r.Toolchain == "" {
+				r.Toolchain = version
 			}
-			r.Toolchain = goVersion
+			primary, _, _ := strings.Cut(r.Toolchain, "+")
+			if err != nil || code != 0 || version != primary {
+				return errMeasurement
+			}
 			*trial.samples = append(*trial.samples, sample)
 		}
 	}
-	r.Passed = true
-	if err := CheckResult(j, r); err != nil {
-		return fail(err)
-	}
-	r.Summary = "Go tests and cold build measurements passed on Linux/amd64 with cgo disabled"
-	return r, nil
+	return nil
 }
 
 // Consume the test tool's structured events, never relay raw repository output.

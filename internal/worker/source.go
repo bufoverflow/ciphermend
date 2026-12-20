@@ -142,21 +142,28 @@ func (s snapshot) encode() ([]byte, error) {
 }
 
 func (s snapshot) prepare(j Job) (snapshot, snapshot, error) {
-	if !j.valid() || len(s["go.mod"]) == 0 {
+	if !j.valid() {
 		return nil, nil, errContract
 	}
-	for name := range s {
-		if strings.HasSuffix(name, "/go.mod") || name == "go.work" || strings.HasPrefix(name, "vendor/") {
-			return nil, nil, errSource
+	if j.Runtime == "" {
+		if len(s["go.mod"]) == 0 {
+			return nil, nil, errContract
+		}
+		for name := range s {
+			if strings.HasSuffix(name, "/go.mod") || name == "go.work" || strings.HasPrefix(name, "vendor/") {
+				return nil, nil, errSource
+			}
 		}
 	}
 	base, candidate := maps.Clone(s), maps.Clone(s)
 	for name, data := range j.Files {
-		if strings.HasSuffix(name, "_test.go") {
+		if strings.HasSuffix(name, "_test.go") || name == j.TestPath {
 			if _, exists := s[name]; exists {
 				return nil, nil, errContract
 			}
 			base[name] = data
+		} else if j.Runtime != "" && len(s[name]) == 0 {
+			return nil, nil, errContract
 		}
 		candidate[name] = data
 	}

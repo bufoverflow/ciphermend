@@ -27,7 +27,13 @@ func supported(pkg string) bool {
 // CheckTarget also queries the proposed version. Advisories introduced after
 // the baseline version need not appear in the original OSV query.
 func CheckTarget(ctx context.Context, opts Options, pkg, target string) error {
-	if !supported(pkg) || version(target) == "" || opts.OSVURL != "" && opts.Catalog != nil {
+	identity := packageID{Ecosystem: "Go", Name: pkg}
+	if SupportedNPM(pkg) && npmRelease(target) {
+		identity.Ecosystem = "npm"
+	} else if !supported(pkg) || version(target) == "" {
+		return errors.New("invalid advisory target")
+	}
+	if opts.OSVURL != "" && opts.Catalog != nil {
 		return errors.New("invalid target or advisory configuration")
 	}
 	var rows []record
@@ -36,7 +42,7 @@ func CheckTarget(ctx context.Context, opts Options, pkg, target string) error {
 		rows, err = fromCatalog(opts.Catalog)
 	} else {
 		opts.PreviousIDs = nil
-		rows, err = fetchRecords(ctx, opts, []query{{Package: packageID{Ecosystem: "Go", Name: pkg}, Version: strings.TrimPrefix(target, "v")}})
+		rows, err = fetchRecords(ctx, opts, []query{{Package: identity, Version: strings.TrimPrefix(target, "v")}})
 	}
 	if err != nil {
 		return err
@@ -45,7 +51,7 @@ func CheckTarget(ctx context.Context, opts Options, pkg, target string) error {
 		if row.Withdrawn != "" {
 			continue
 		}
-		m := row.evaluate(pkg, target)
+		m := row.evaluate(identity, version(target))
 		if m.hit || m.unknown || opts.OSVURL != "" {
 			return errors.New("target version has active or ambiguous advisory evidence")
 		}
@@ -107,10 +113,10 @@ func interval(events []map[string]string, current string) match {
 	return result
 }
 
-func (rec record) evaluate(pkg, current string) match {
+func (rec record) evaluate(pkg packageID, current string) match {
 	var result match
 	for _, affected := range rec.Affected {
-		if affected.Package.Name != pkg || affected.Package.Ecosystem != "Go" {
+		if affected.Package != pkg {
 			continue
 		}
 		if len(affected.Ranges) == 0 && len(affected.Versions) == 0 {
@@ -151,14 +157,23 @@ func (r *Report) advisories(ctx context.Context, opts Options) error {
 	}
 	var targets []Dependency
 	var queries []query
+	registry, err := npmCatalog(opts.NPMCatalog)
+	if err != nil {
+		return err
+	}
 	seen := make(map[query]bool)
 	for _, d := range r.Dependencies {
-		if d.Ecosystem != "Go" || !supported(d.Name) || d.Replaced {
-			r.Gaps = append(r.Gaps, "Advisory coverage is limited to selected unreplaced Go cryptography modules.")
+		if d.Ecosystem == "npm" && (!d.Resolved || d.npm == nil) {
+			continue
+		}
+		goModule := d.Ecosystem == "Go" && supported(d.Name)
+		npmPackage := d.Ecosystem == "npm" && SupportedNPM(d.Name) && npmRelease(d.Version)
+		if (!goModule && !npmPackage) || d.Replaced {
+			r.Gaps = append(r.Gaps, "Advisory coverage is limited to selected public Go and npm cryptography packages.")
 			continue
 		}
 		targets = append(targets, d)
-		q := query{Package: packageID{Ecosystem: "Go", Name: d.Name}, Version: strings.TrimPrefix(d.Version, "v")}
+		q := query{Package: packageID{Ecosystem: d.Ecosystem, Name: d.Name}, Version: strings.TrimPrefix(d.Version, "v")}
 		if !seen[q] {
 			queries = append(queries, q)
 			seen[q] = true
@@ -168,7 +183,6 @@ func (r *Report) advisories(ctx context.Context, opts Options) error {
 		return errors.New("too many advisory targets")
 	}
 	var records []record
-	var err error
 	if opts.Catalog != nil {
 		records, err = fromCatalog(opts.Catalog)
 	} else {
@@ -191,7 +205,7 @@ func (r *Report) advisories(ctx context.Context, opts Options) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		r.evaluate(d, active)
+		r.evaluate(d, active, registry)
 	}
 	return nil
 }
@@ -222,12 +236,14 @@ func groupAliases(records []record) map[string][]record {
 	return groups
 }
 
-func (r *Report) evaluate(d Dependency, records []record) {
+func (r *Report) evaluate(d Dependency, records []record, registry map[string]npmReleaseInfo) {
 	var applicable []record
+	identity := packageID{Ecosystem: d.Ecosystem, Name: d.Name}
+	current := version(d.Version)
 	fixed := ""
-	eligible := d.editable && d.Direct && d.Version == d.Requirement && version(d.Version) != ""
+	eligible := d.editable && d.Direct && (d.Ecosystem == "npm" || d.Version == d.Requirement) && current != ""
 	for _, rec := range records {
-		m := rec.evaluate(d.Name, d.Version)
+		m := rec.evaluate(identity, current)
 		if m.unknown {
 			r.Gaps = append(r.Gaps, d.Path+": unsupported range for "+rec.ID)
 			eligible = false
@@ -248,14 +264,36 @@ func (r *Report) evaluate(d Dependency, records []record) {
 	}
 	// Choose one target for all current advisories on this requirement.
 	// Refuse any proposal that another loaded record still covers.
-	if !eligible || !compatible(d.Name, d.Version, fixed) {
+	if !eligible || d.Ecosystem == "Go" && !compatible(d.Name, d.Version, fixed) {
 		fixed = ""
 	}
 	if fixed != "" {
 		for _, rec := range records {
-			if m := rec.evaluate(d.Name, fixed); m.hit || m.unknown {
+			if m := rec.evaluate(identity, fixed); m.hit || m.unknown {
 				fixed = ""
 				break
+			}
+		}
+	}
+	rule := "osv-go-crypto"
+	evidence := "declared minimum only, selected version unconfirmed"
+	if d.Resolved {
+		evidence = "selected Go module version"
+	}
+	var npm *npmUpgrade
+	var lockHash, registryHash string
+	if d.Ecosystem == "npm" {
+		rule = "osv-npm-crypto"
+		evidence = "npm lockfile entry " + d.Location
+		lockHash = d.npm.lockHash
+		fixed = strings.TrimPrefix(fixed, "v")
+		if fixed != "" {
+			info := registry[d.Name+"@"+fixed]
+			registryHash = info.digest
+			npm = d.npmProposal(fixed, info, registry[d.Name+"@"+d.Version])
+			if npm == nil {
+				r.Gaps = append(r.Gaps, d.Path+": need verified npm metadata and compatible dependency graph for "+d.Name+"@"+fixed)
+				fixed = ""
 			}
 		}
 	}
@@ -273,18 +311,19 @@ func (r *Report) evaluate(d Dependency, records []record) {
 			}
 			sources = append(sources, Source{ID: rec.ID, Modified: rec.Modified, SHA256: rec.digest})
 		}
-		evidence := "declared minimum only, selected version unconfirmed"
-		if d.Resolved {
-			evidence = "selected Go module version"
+		identityPath := d.Path
+		if d.Location != "" {
+			identityPath += "\x00" + d.Location
 		}
 		f := Finding{
-			ID:     digest([]byte(strings.Join([]string{"osv-go-crypto", d.Path, d.Name, canonical}, "\x00"))),
-			RuleID: "osv-go-crypto", Scope: "integration", Mechanism: "dependency-upgrade",
+			ID:     digest([]byte(strings.Join([]string{rule, identityPath, d.Name, canonical}, "\x00"))),
+			RuleID: rule, Scope: "integration", Mechanism: "dependency-upgrade",
 			Title:       "Review " + d.Name + " for " + canonical,
 			Description: "A published advisory covers the recorded version. Runtime reachability is unknown. Verify the selected module graph and test compatibility before promotion.",
 			Evidence:    fmt.Sprintf("%s covers %s %s (%s)", canonical, d.Name, d.Version, evidence),
 			Path:        d.Path, Package: d.Name, Current: d.Version, Fixed: fixed, Substantiated: true, Resolved: d.Resolved,
 			Advisory: canonical, Aliases: slices.Sorted(maps.Keys(ids)), Sources: sources, ManifestSHA256: d.manifestSHA256,
+			LockSHA256: lockHash, RegistrySHA256: registryHash, npm: npm,
 		}
 		f.verified = f.binding()
 		r.Findings = append(r.Findings, f)

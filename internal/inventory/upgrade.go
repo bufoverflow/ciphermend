@@ -14,7 +14,13 @@ import (
 // the candidate graph, collect verified sums and validate in isolation. It must
 // refresh advisory evidence before publishing or promoting a change.
 func Upgrade(root string, f Finding) (map[string][]byte, error) {
-	if f.verified != f.binding() || !f.Substantiated || !supported(f.Package) ||
+	if f.verified != f.binding() || !f.Substantiated || f.Fixed == "" {
+		return nil, errors.New("a fresh, supported advisory upgrade is required")
+	}
+	if f.RuleID == "osv-npm-crypto" {
+		return upgradeNPM(root, f)
+	}
+	if f.RuleID != "osv-go-crypto" || !supported(f.Package) ||
 		!compatible(f.Package, f.Current, f.Fixed) || path.Base(f.Path) != "go.mod" || !fs.ValidPath(f.Path) {
 		return nil, errors.New("a fresh, supported advisory upgrade is required")
 	}

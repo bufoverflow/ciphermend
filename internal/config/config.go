@@ -86,8 +86,9 @@ type Config struct {
 		Exclude []string `yaml:"exclude" json:"exclude"`
 	} `yaml:"scope" json:"scope"`
 	Validation struct {
-		Profile string `yaml:"profile" json:"profile"`
-		Limits  Limits `yaml:"limits" json:"limits"`
+		Profile    string `yaml:"profile" json:"profile"`
+		JavaScript string `yaml:"javascript" json:"javascript"`
+		Limits     Limits `yaml:"limits" json:"limits"`
 	} `yaml:"validation" json:"validation"`
 	Release struct {
 		Mode string `yaml:"mode" json:"mode"`
@@ -105,6 +106,7 @@ func Defaults() Config {
 	c.PRs.Promote = true
 	c.Scope.Include = []string{"**"}
 	c.Validation.Profile = "auto"
+	c.Validation.JavaScript = "both"
 	c.Release.Mode = "prepare"
 	return c
 }
@@ -131,7 +133,7 @@ func inspect(n *yaml.Node, depth int) error {
 				if _, err := time.Parse(time.RFC3339, v.Value); err != nil {
 					return err
 				}
-			case "cron", "timezone", "backend", "profile", "mode", "reason", "finding_id", "rule_id":
+			case "cron", "timezone", "backend", "profile", "javascript", "mode", "reason", "finding_id", "rule_id":
 				if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
 					return errors.New("expected nonempty string")
 				}
@@ -194,6 +196,11 @@ func Parse(data []byte) (Config, error) {
 		if (i.FindingID == "") == (i.RuleID == "") || strings.TrimSpace(i.Reason) == "" {
 			return c, errors.New("each ignore requires one target and a reason")
 		}
+	}
+	switch c.Validation.JavaScript {
+	case "both", "browser", "node":
+	default:
+		return c, errors.New("validation.javascript must be node, browser or both")
 	}
 	l := c.Validation.Limits
 	for _, p := range []*float64{l.Latency, l.Memory} {

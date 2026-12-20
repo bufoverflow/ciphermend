@@ -103,6 +103,14 @@ func TestOIDC(t *testing.T) {
 
 func TestActionsParity(t *testing.T) {
 	src, j := fixture()
+	t.Run("Go", func(t *testing.T) { actionsParity(t, src, j, simulated) })
+	t.Run("JavaScript", func(t *testing.T) {
+		src, j := jsFixture()
+		actionsParity(t, src, j, jsSimulated)
+	})
+}
+
+func actionsParity(t *testing.T, src snapshot, j Job, run executor) {
 	plain, err := src.encode()
 	if err != nil {
 		t.Fatal(err)
@@ -111,11 +119,15 @@ func TestActionsParity(t *testing.T) {
 	env := map[string]string{
 		"CIPHERMEND_URL":                 "https://controller.example.org",
 		"CIPHERMEND_JOB_ID":              j.ID,
-		"CIPHERMEND_IMAGE":               j.Image,
 		"ACTIONS_ID_TOKEN_REQUEST_URL":   "https://pipelines.actions.githubusercontent.com/token?api-version=1",
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "runner",
 		"GITHUB_SHA":                     j.SourceSHA, "GITHUB_REPOSITORY_ID": "42",
 	}
+	imageKey := "CIPHERMEND_IMAGE"
+	if j.Runtime != "" {
+		imageKey = "CIPHERMEND_JS_IMAGE"
+	}
+	env[imageKey] = j.Image
 	get := func(key string) string { return env[key] }
 	c := client()
 	var calls int
@@ -154,23 +166,29 @@ func TestActionsParity(t *testing.T) {
 			return nil
 		}
 	})
-	if err := actions(context.Background(), c, get, simulated); err != nil || calls != 4 || CheckResult(j, posted) != nil {
+	if err := actions(context.Background(), c, get, run); err != nil || calls != 4 || CheckResult(j, posted) != nil {
 		t.Fatalf("actions parity: %v", err)
 	}
 	calls = 0
+	env[imageKey] = "wrong digest"
+	if err := actions(context.Background(), c, get, run); err == nil || calls != 2 {
+		t.Fatal("image mismatch")
+	}
+	env[imageKey] = j.Image
+	calls = 0
 	env["GITHUB_REPOSITORY_ID"] = "43"
-	if err := actions(context.Background(), c, get, simulated); err == nil || calls != 2 {
+	if err := actions(context.Background(), c, get, run); err == nil || calls != 2 {
 		t.Fatal("cross-repository session")
 	}
 	calls = 0
 	env["GITHUB_REPOSITORY_ID"] = "42"
 	tarball = []byte("bad source")
-	if err := actions(context.Background(), c, get, simulated); err == nil || calls != 4 || posted.Passed {
+	if err := actions(context.Background(), c, get, run); err == nil || calls != 4 || posted.Passed {
 		t.Fatal("failed to report invalid source")
 	}
 	calls = 0
 	env["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://untrusted.example/token"
-	if err := actions(context.Background(), c, get, simulated); err == nil || calls != 0 {
+	if err := actions(context.Background(), c, get, run); err == nil || calls != 0 {
 		t.Fatal("accepted unknown token issuer")
 	}
 }

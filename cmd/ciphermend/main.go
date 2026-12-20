@@ -29,6 +29,7 @@ import (
 const usage = `ciphermend <command> [flags]
   scan       inventory a local checkout and plan reviewed repairs
   validate   run planned repairs locally in an isolated Docker worker
+  npm-catalog  fetch public registry metadata for explicit package@version pins
   serve      run the GitHub App controller
   reconcile  settle a model operation from a verified usage receipt (offline)
 Use <command> -help for flags.`
@@ -54,6 +55,19 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 		return reconcile(fs, args[1:])
 	case "scan", "validate":
 		return local(ctx, fs, args[1:], out)
+	case "npm-catalog":
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: ciphermend npm-catalog package@version [package@version ...]")
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		data, err := inventory.FetchNPMCatalog(ctx, nil, fs.Args())
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(append(data, '\n'))
+		return err
 	case "-h", "--help", "help":
 		_, e := fmt.Fprintln(out, usage)
 		return e
@@ -68,6 +82,7 @@ type proposal struct {
 	Related []string       `json:"related,omitempty"`
 	State   string         `json:"state"`
 	Release string         `json:"release_notes"`
+	Runtime string         `json:"runtime,omitempty"`
 	Result  *worker.Result `json:"validation,omitempty"`
 }
 
@@ -76,9 +91,11 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	policy := fs.String("config", "", "path to repository YAML (defaults to all files)")
 	recipes := fs.String("recipes", "", "trusted JSON recipe bundle outside the checkout")
 	catalog := fs.String("catalog", "", "trusted OSV JSON array")
-	online := fs.Bool("osv", false, "query api.osv.dev for supported Go crypto packages")
+	online := fs.Bool("osv", false, "query api.osv.dev for supported Go and npm crypto packages")
+	npmCatalog := fs.String("npm-catalog", "", "trusted JSON array of pinned npm release metadata")
 	format := fs.String("format", "json", "json or cbom (scan only)")
 	image := fs.String("image", standardImage, "preloaded digest-pinned Go image (validate only)")
+	jsImage := fs.String("js-image", "", "preloaded digest-pinned JavaScript image (validate only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -96,11 +113,18 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 		if err != nil {
 			return err
 		}
-		if validate && c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile {
+		if validate && c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile {
 			return errors.New("validation profile unavailable")
 		}
 	}
 	opts := inventory.Options{Include: c.Includes}
+	if *npmCatalog != "" {
+		b, err := os.ReadFile(*npmCatalog)
+		if err != nil {
+			return err
+		}
+		opts.NPMCatalog = b
+	}
 	if *online {
 		opts.OSVURL = "https://api.osv.dev"
 	}
@@ -141,7 +165,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	plans := []proposal{}
 	failed := false
 	for _, p := range candidates {
-		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned"}
+		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned", Runtime: p.Runtime}
 		for _, f := range p.Related {
 			item.Related = append(item.Related, f.ID)
 		}
@@ -152,7 +176,17 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 			item.State = "suppressed"
 		case validate:
 			// The local identifier cannot authorize any GitHub mutation.
-			job := p.Job(1, repair.Digest(report)[:40], *image, c)
+			selectedImage := *image
+			if p.Runtime != "" {
+				selectedImage = *jsImage
+			}
+			job := p.Job(1, repair.Digest(report)[:40], selectedImage, c)
+			if job.Image == "" || c.Validation.Profile != "auto" && c.Validation.Profile != job.Profile() {
+				failed = true
+				item.State = "blocked"
+				item.Result = &worker.Result{Profile: job.Profile(), Runtime: job.Runtime, Summary: "Supply the matching validation profile and digest-pinned worker image. JavaScript requires -js-image."}
+				break
+			}
 			result, err := worker.Run(ctx, *root, job)
 			if err == nil && job.Module != "" {
 				if err = inventory.CheckTarget(ctx, opts, job.Module, job.Version); err != nil {

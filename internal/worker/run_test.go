@@ -144,6 +144,30 @@ func TestDockerContract(t *testing.T) {
 	}
 }
 
+func TestDockerClientSocket(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "tcp://do-not-inherit:2375")
+	t.Setenv("CIPHERMEND_DOCKER_HOST", "")
+	env, err := dockerClientEnv("/tmp/local-profile")
+	if err != nil || strings.Contains(strings.Join(env, "\n"), "DOCKER_HOST=") {
+		t.Fatal("unexpected ambient socket")
+	}
+	const host = "unix:///tmp/local-docker/docker.sock"
+	t.Setenv("CIPHERMEND_DOCKER_HOST", host)
+	env, err = dockerClientEnv("/tmp/local-profile")
+	if err != nil || !slices.Contains(env, "DOCKER_HOST="+host) {
+		t.Fatal("local socket missing")
+	}
+	if strings.Contains(strings.Join(dockerArgs("sandbox", goImage, testScript), " "), "DOCKER_HOST") {
+		t.Fatal("socket exposed to container")
+	}
+	for _, bad := range []string{"tcp://example.org:2375", "ssh://example.org", "unix://server/path", "unix:///", "unix:////host/path", "unix:///tmp/../x", "unix:///tmp/x?query", "unix:///tmp/%2F", "unix:///tmp/x#y"} {
+		t.Setenv("CIPHERMEND_DOCKER_HOST", bad)
+		if _, err := dockerClientEnv("cfg"); !errors.Is(err, errBackend) {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 func gzipBytes(t *testing.T, data []byte) []byte {
 	t.Helper()
 	var b bytes.Buffer

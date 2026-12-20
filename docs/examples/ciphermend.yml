@@ -32,7 +32,8 @@ scope:
   exclude: []
 
 validation:
-  profile: auto # Currently resolves to go-linux-amd64-v1.
+  profile: auto # Select the Go or JavaScript worker per repair.
+  javascript: both # node | browser | both
   # These optional thresholds apply to cold builds.
   # If set, percentages are nonnegative numbers and bytes a nonnegative integer.
   # limits:

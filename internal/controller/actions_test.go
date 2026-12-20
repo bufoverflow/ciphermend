@@ -21,11 +21,18 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-type actionsRemote struct{ Remote }
+type actionsRemote struct {
+	Remote
+	javascript bool
+}
 
 func (actionsRemote) DefaultBranch() string { return "main" }
-func (actionsRemote) Dispatch(_ context.Context, workflow, ref string, inputs map[string]string) (int64, error) {
-	if workflow != "ciphermend.yml" || ref != "main" || len(inputs) != 1 || inputs["job_id"] != "action-job" {
+func (a actionsRemote) Dispatch(_ context.Context, workflow, ref string, inputs map[string]string) (int64, error) {
+	want := map[string]string{"job_id": "action-job"}
+	if a.javascript {
+		want["javascript"] = "true"
+	}
+	if workflow != "ciphermend.yml" || ref != "main" || !reflect.DeepEqual(inputs, want) {
 		return 0, errors.New("unexpected dispatch")
 	}
 	return 101, nil
@@ -43,6 +50,9 @@ type actionsWorker struct {
 }
 
 func actionsStart(t *testing.T) *actionsWorker {
+	return actionsStartJob(t, false)
+}
+func actionsStartJob(t *testing.T, javascript bool) *actionsWorker {
 	t.Helper()
 	db, err := bolt.Open(filepath.Join(t.TempDir(), "test.db"), 0600, nil)
 	if err != nil {
@@ -75,12 +85,18 @@ func actionsStart(t *testing.T) *actionsWorker {
 		Module: "example.org/unit", From: "v1.0.0", Version: "v1.0.1",
 		Files: map[string][]byte{"go.mod": []byte("module example.org/fixture\nrequire example.org/unit v1.0.1\n")},
 	}
+	if javascript {
+		job.Runtime = "both"
+		job.Image = "js@sha256:" + strings.Repeat("a", 64)
+		job.Module, job.From, job.Version = "crypto-js", "4.1.1", "4.2.0"
+		job.Files = map[string][]byte{"package.json": []byte("{}"), "package-lock.json": []byte("{}")}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	done := make(chan actionsReply, 1)
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		r, err := s.dispatch(ctx, actionsRemote{}, source, job, &st)
+		r, err := s.dispatch(ctx, actionsRemote{javascript: javascript}, source, job, &st)
 		done <- actionsReply{r, err}
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
@@ -191,6 +207,33 @@ func TestActionsExchangeSourceResult(t *testing.T) {
 	}
 	if post(result) != 403 || a.exchange("trusted-oidc").Code != 403 {
 		t.Fatal("retired job reused")
+	}
+}
+
+func TestActionsJavaScriptEvidence(t *testing.T) {
+	a := actionsStartJob(t, true)
+	var lease struct {
+		Token string
+		Job   worker.Job
+	}
+	if err := json.Unmarshal(a.exchange("trusted-oidc").Body.Bytes(), &lease); err != nil || lease.Token == "" || !reflect.DeepEqual(lease.Job, a.job) {
+		t.Fatal("JS lease failed")
+	}
+	result, _ := passing(t.Context(), "", a.job)
+	result.Profile = worker.JSProfile
+	result.Runtime = "both"
+	result.Runtimes = []string{"node"}
+	result.Toolchain = "node26.15.0+chromium160.0.8195.19"
+	post := func() int { return a.call("POST", "jobs/action-job/results", lease.Token, result).Code }
+	if post() != 422 {
+		t.Fatal("accepted only Node for a dual-runtime job")
+	}
+	result.Runtimes = append(result.Runtimes, "browser")
+	if post() != 202 {
+		t.Fatal("rejected complete JS evidence")
+	}
+	if final := <-a.done; final.err != nil || !reflect.DeepEqual(final.result, result) {
+		t.Fatal("lost JS evidence")
 	}
 }
 

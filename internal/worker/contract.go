@@ -1,4 +1,4 @@
-// Package worker runs the same bounded Go validation contract on hosted and
+// Package worker runs the same bounded validation contracts on hosted and
 // Actions supervisors. The controller owns the image, job and acceptance plan.
 package worker
 
@@ -21,6 +21,8 @@ type Job struct {
 	Module     string            `json:"module,omitempty"`
 	From       string            `json:"from,omitempty"`
 	Version    string            `json:"version,omitempty"`
+	Runtime    string            `json:"runtime,omitempty"`
+	TestPath   string            `json:"test_path,omitempty"`
 	Regression string            `json:"regression,omitempty"`
 	Limits     Limits            `json:"limits"`
 }
@@ -32,9 +34,17 @@ type Limits struct {
 }
 
 const (
-	Profile = "go-linux-amd64-v1"
-	repeats = 3
+	Profile   = "go-linux-amd64-v1"
+	JSProfile = "js-linux-amd64-v1"
+	repeats   = 3
 )
+
+func (j Job) Profile() string {
+	if j.Runtime != "" {
+		return JSProfile
+	}
+	return Profile
+}
 
 type Sample struct {
 	LatencyNS     int64 `json:"latency_ns"`
@@ -51,6 +61,8 @@ type Result struct {
 	Files      map[string][]byte `json:"files,omitempty"`
 	Resolved   bool              `json:"resolved"`
 	Profile    string            `json:"profile"`
+	Runtime    string            `json:"runtime,omitempty"`
+	Runtimes   []string          `json:"runtimes,omitempty"`
 	Toolchain  string            `json:"toolchain,omitempty"`
 	Regression string            `json:"regression,omitempty"`
 	Baseline   []Sample          `json:"baseline,omitempty"`
@@ -74,6 +86,12 @@ var (
 func (j Job) valid() bool {
 	if !jobIDPattern.MatchString(j.ID) || j.RepoID < 1 || !digestPattern.MatchString(j.Digest) ||
 		!commitPattern.MatchString(j.SourceSHA) || !imagePattern.MatchString(j.Image) || len(j.Files) == 0 {
+		return false
+	}
+	if j.Runtime != "" {
+		return j.validJS()
+	}
+	if j.TestPath != "" {
 		return false
 	}
 	if j.Module != "" {
@@ -101,7 +119,8 @@ func (j Job) valid() bool {
 // recheck lease, policy, source and any evidence external to this test profile.
 func CheckResult(j Job, r Result) error {
 	if !j.valid() || !r.Passed || r.JobID != j.ID || r.Digest != j.Digest || r.SourceSHA != j.SourceSHA ||
-		r.Profile != Profile || r.Regression != j.Regression || r.Resolved != (j.Module != "") {
+		r.Profile != j.Profile() || r.Runtime != j.Runtime || !slices.Equal(r.Runtimes, jsRuntimes(j.Runtime)) ||
+		r.Regression != j.Regression || r.Resolved != (j.Module != "") {
 		return errContract
 	}
 	for name, data := range j.Files {
@@ -110,11 +129,15 @@ func CheckResult(j Job, r Result) error {
 		}
 	}
 	for name, data := range r.Files {
-		if _, ok := j.Files[name]; !ok && (j.Module == "" || name != "go.sum" || !hasChecksum(data, j.Module, j.Version)) {
+		if _, ok := j.Files[name]; !ok && (j.Runtime != "" || j.Module == "" || name != "go.sum" || !hasChecksum(data, j.Module, j.Version)) {
 			return errContract
 		}
 	}
-	if !toolchainPattern.MatchString(r.Toolchain) {
+	if j.Runtime != "" {
+		if !validJSToolchain(j.Runtime, r.Toolchain) {
+			return errMeasurement
+		}
+	} else if !toolchainPattern.MatchString(r.Toolchain) {
 		return errMeasurement
 	}
 	return withinLimits(r.Baseline, r.Candidate, j.Limits)

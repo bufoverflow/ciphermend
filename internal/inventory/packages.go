@@ -144,42 +144,6 @@ var (
 	pin     = regexp.MustCompile(`^([a-zA-Z0-9._-]+)\s*==\s*([0-9][a-zA-Z0-9.+_-]*)$`)
 )
 
-func (r *Report) npmLock(name string, data []byte) error {
-	var lock struct {
-		LockfileVersion int
-		Packages        map[string]struct {
-			Name, Version                                       string
-			Link                                                bool
-			Dependencies, DevDependencies, OptionalDependencies map[string]string
-		}
-	}
-	if err := json.Unmarshal(data, &lock); err != nil || lock.Packages == nil || (lock.LockfileVersion != 2 && lock.LockfileVersion != 3) {
-		return errors.New("need npm lockfile v2 or v3")
-	}
-	root := lock.Packages[""]
-	for _, loc := range slices.Sorted(maps.Keys(lock.Packages)) {
-		if len(r.Dependencies) >= maxEntries {
-			break
-		}
-		if loc == "" {
-			continue
-		}
-		p := lock.Packages[loc]
-		pkg := p.Name
-		index := strings.LastIndex(loc, "node_modules/")
-		if pkg == "" && index >= 0 {
-			pkg = loc[index+len("node_modules/"):]
-		}
-		if p.Link || !npmName.MatchString(pkg) || version(p.Version) == "" {
-			r.Gaps = append(r.Gaps, name+": npm links, workspaces, or unsupported versions skipped")
-			continue
-		}
-		direct := index == 0 && (root.Dependencies[pkg] != "" || root.DevDependencies[pkg] != "" || root.OptionalDependencies[pkg] != "")
-		r.Dependencies = append(r.Dependencies, Dependency{Path: name, Ecosystem: "npm", Name: pkg, Version: p.Version, Direct: direct, Resolved: true})
-	}
-	return nil
-}
-
 func (r *Report) requirements(name string, data []byte) {
 	unsupported := false
 	for line := range strings.SplitSeq(string(data), "\n") {

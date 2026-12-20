@@ -88,7 +88,11 @@ func (s *Service) dispatch(ctx context.Context, repo Remote, root string, job wo
 		return zero, err
 	}
 	const filename = "ciphermend.yml"
-	runID, err := repo.Dispatch(ctx, filename, repo.DefaultBranch(), map[string]string{"job_id": job.ID})
+	inputs := map[string]string{"job_id": job.ID}
+	if job.Runtime != "" {
+		inputs["javascript"] = "true"
+	}
+	runID, err := repo.Dispatch(ctx, filename, repo.DefaultBranch(), inputs)
 	if err != nil {
 		return zero, err
 	}
@@ -178,7 +182,7 @@ func (s *Service) job(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !result.Passed {
-			result = worker.Result{JobID: q.job.ID, Digest: q.job.Digest, SourceSHA: q.job.SourceSHA, Profile: worker.Profile, Summary: "Actions validation did not pass"}
+			result = worker.Result{JobID: q.job.ID, Digest: q.job.Digest, SourceSHA: q.job.SourceSHA, Profile: q.job.Profile(), Runtime: q.job.Runtime, Summary: "Actions validation did not pass"}
 		}
 		q.mu.Lock()
 		defer q.mu.Unlock()

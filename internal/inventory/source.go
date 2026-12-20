@@ -167,7 +167,7 @@ type lexicalAdapter struct {
 }
 
 var (
-	js     = lexicalAdapter{"JavaScript/TypeScript", "Node or Web Crypto", regexp.MustCompile(`\b(createHash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|randomBytes|randomUUID|getRandomValues|pbkdf2Sync|pbkdf2|scryptSync|scrypt|subtle\.(?:digest|encrypt|decrypt|sign|verify|generateKey|deriveBits|deriveKey))\s*\(`)}
+	ts     = lexicalAdapter{"JavaScript/TypeScript", "Node or Web Crypto", regexp.MustCompile(`\b(createHash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|randomBytes|randomUUID|getRandomValues|pbkdf2Sync|pbkdf2|scryptSync|scrypt|subtle\.(?:digest|encrypt|decrypt|sign|verify|generateKey|deriveBits|deriveKey))\s*\(`)}
 	py     = lexicalAdapter{"Python", "Python", regexp.MustCompile(`\b(hashlib\.(?:md5|sha1|sha224|sha256|sha384|sha512|sha3_256|new|pbkdf2_hmac|scrypt)|hmac\.(?:new|digest)|secrets\.(?:token_bytes|token_hex|token_urlsafe)|bcrypt\.(?:hashpw|checkpw)|AES\.new)\s*\(`)}
 	native = lexicalAdapter{"C/C++", "OpenSSL", regexp.MustCompile(`\b(EVP_(?:EncryptInit_ex|DecryptInit_ex|DigestInit_ex|DigestSignInit|DigestVerifyInit|sha256|sha1|md5|aes_256_gcm)|AES_encrypt|SHA1|SHA256|SHA512|MD5|RAND_bytes|HMAC)\s*\(`)}
 )
@@ -232,7 +232,10 @@ func lexicalAlgorithm(api string, args []byte) string {
 	if m == nil {
 		return ""
 	}
-	literal := strings.ToLower(string(m[1]) + string(m[2]))
+	return knownAlgorithm(api, strings.ToLower(string(m[1])+string(m[2])))
+}
+
+func knownAlgorithm(api, literal string) string {
 	switch api {
 	case "createCipheriv", "createDecipheriv":
 		return cipherNames[literal]
@@ -257,7 +260,7 @@ func lexicalAlgorithm(api string, args []byte) string {
 }
 
 func (r *Report) otherSource(name, ext string, data []byte) {
-	a := js
+	a := ts
 	switch ext {
 	case ".py":
 		a = py

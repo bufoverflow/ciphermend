@@ -28,7 +28,7 @@ func (s *Service) authorize(g Grant, c config.Config) error {
 	if c.Execution.Backend == "github-actions" && (!g.AllowActions || s.C.Workflow == "" || s.C.BaseURL == "") || c.Execution.Backend == "hosted" && !g.AllowHosted {
 		return errors.New("unauthorized backend")
 	}
-	if c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile {
+	if c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile {
 		return errors.New("unsupported validation profile")
 	}
 	return nil
@@ -92,12 +92,12 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.NextReview = c.Reviews.Deep.Next(now)
 	}
 	st.Config = c
-	policy := repair.Digest([]any{c, g.recipes, s.C.Image, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile})
+	policy := repair.Digest([]any{c, g.recipes, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
 	}
-	opts := inventory.Options{Include: c.Includes, OSVURL: s.C.OSVURL, Catalog: s.Catalog}
+	opts := inventory.Options{Include: c.Includes, OSVURL: s.C.OSVURL, Catalog: s.Catalog, NPMCatalog: s.NPMCatalog}
 	for _, f := range st.Report.Findings {
 		for _, src := range f.Sources {
 			opts.PreviousIDs = append(opts.PreviousIDs, src.ID)
@@ -120,7 +120,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	active := map[string]string{}
 	for _, p := range candidates {
 		if !p.Private && !p.Ignored(c, st.Suppressions, now) {
-			active[p.Key()] = repair.Digest([]any{p.Finding, p.Related, p.Files})
+			active[p.Key()] = repair.Digest([]any{p.Finding, p.Related, p.Files, p.Runtime})
 		}
 	}
 	st.Status = "reconciliation_failed"
@@ -216,6 +216,15 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, root string, p repair.Candidate, rec *Record, opts inventory.Options) error {
 	c := st.Config
 	f := p.Finding
+	image := s.C.Image
+	if p.Runtime != "" {
+		image = s.C.JSImage
+	}
+	job := p.Job(g.ID, st.SHA, image, c)
+	if image == "" || c.Validation.Profile != "auto" && c.Validation.Profile != job.Profile() {
+		rec.Reason = "Missing approved image or policy for validation profile " + job.Profile()
+		return errors.New("validation profile unavailable")
+	}
 	// Only approved, public advisory metadata crosses the model boundary.
 	if profile, ok := s.C.Profiles[g.Profile]; ok && f.Advisory != "" {
 		gateway := model.Gateway{Ledger: model.Ledger{DB: s.DB}, Profile: profile, Token: os.Getenv(profile.TokenEnv)}
@@ -240,7 +249,6 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			st.Deferred = true
 		}
 	}
-	job := p.Job(g.ID, st.SHA, s.C.Image, c)
 	publish := func(files map[string][]byte, ready bool) error {
 		if !g.Publish {
 			return nil
@@ -255,7 +263,11 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if head != st.SHA {
 			return forge.ErrStale
 		}
-		body := fmt.Sprintf("**Scope** %s · **Mechanism** %s · **Evidence** %s\n\n%s\n\nEvidence basis: %s\n\nBaseline: `%s`. Validation profile: `%s`.", f.Scope, f.Mechanism, rec.Evidence, f.Description, f.Evidence, st.SHA, worker.Profile)
+		body := fmt.Sprintf("**Scope** %s · **Mechanism** %s · **Evidence** %s\n\n%s\n\nEvidence basis: %s\n\nBaseline: `%s`. Validation profile: `%s`.", f.Scope, f.Mechanism, rec.Evidence, f.Description, f.Evidence, st.SHA, job.Profile())
+		if job.Runtime != "" {
+			label := map[string]string{"browser": "Chromium", "node": "Node.js", "both": "Node.js and Chromium"}[job.Runtime]
+			body += " Required JavaScript tests run in " + label + "."
+		}
 		if rec.Validation != nil && rec.Validation.Passed {
 			body += "\n\n" + measurement(*rec.Validation)
 		}
@@ -336,6 +348,12 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 				return errors.New("stale advisory")
 			}
 		}
+		if job.Runtime != "" {
+			updated, err := inventory.Upgrade(root, f)
+			if err != nil || repair.Digest(updated) != repair.Digest(resultFiles) {
+				return errors.New("stale npm proposal")
+			}
+		}
 	}
 	rec.Evidence = "fix-validated"
 	rec.State = "validated"
@@ -344,6 +362,10 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 
 func measurement(r worker.Result) string {
 	rows := []string{"**Build measurements** (" + r.Toolchain + ", Linux amd64, isolated cold builds). These measure the build, not production request latency.", "", "|Version|Wall time (ms)|CPU (ms)|Peak bytes|Build artifacts (bytes)|", "|---|---:|---:|---:|---:|"}
+	if r.Runtime != "" {
+		rows[0] = "**JavaScript measurements** (" + r.Toolchain + ", Linux amd64). Samples cover isolated offline setup and syntax checks. Production request latency and network traffic remain unmeasured."
+		rows[2] = "|Version|Wall time (ms)|CPU (ms)|Peak bytes|Installed tree (bytes)|"
+	}
 	for i, samples := range [][]worker.Sample{r.Baseline, r.Candidate} {
 		for _, v := range samples {
 			rows = append(rows, fmt.Sprintf("|%s|%.2f|%.2f|%d|%d|", []string{"Base", "Candidate"}[i], float64(v.LatencyNS)/1e6, float64(v.CPUMicrosec)/1e3, v.PeakBytes, v.ArtifactBytes))

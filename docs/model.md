@@ -6,8 +6,8 @@ Use `offline` as both the installation grant's `profile` and the repository's
 never call a model.
 
 When enabled, the controller asks for a short maintenance note about an
-applicable public package advisory. It sends the advisory identifier, Go
-module, current version, and proposed version. It withholds source code,
+applicable public package advisory. It sends the advisory identifier, public Go
+module or npm package, current version, and proposed version. It withholds source code,
 repository names, logs, recipes, and keys. The note is untrusted text.
 It cannot run tools, supply verification evidence, or authorize publication.
 

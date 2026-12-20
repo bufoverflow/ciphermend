@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
 // The image and commands come from the controller and trusted supervisor.
 // All repository files arrive over stdin. No bind mounts or Docker socket.
-const setup = `
+const sandboxSetup = `
 set -eu
 umask 077
 cd /tmp
@@ -24,9 +26,12 @@ cd src
 [ "$(cat /sys/fs/cgroup/memory.max)" = 2147483648 ] &&
 [ "$(cat /sys/fs/cgroup/pids.max)" = 256 ] &&
 [ "$(awk '{print $1/$2}' /sys/fs/cgroup/cpu.max)" = 2 ] &&
-[ -r /sys/fs/cgroup/memory.peak ] &&
-[ "$(go env GOHOSTOS GOHOSTARCH | xargs)" = "linux amd64" ] || exit 125
+[ -r /sys/fs/cgroup/memory.peak ] || exit 125
 tar -xf -
+`
+
+const setup = sandboxSetup + `
+[ "$(go env GOHOSTOS GOHOSTARCH | xargs)" = "linux amd64" ] || exit 125
 `
 
 const resolveScript = setup + `
@@ -77,6 +82,21 @@ func dockerArgs(name, image, script string, args ...string) []string {
 	return append(cmd, args...)
 }
 
+// Only a trusted supervisor environment may select the local daemon. Neither
+// the job envelope nor the repository controls this setting.
+func dockerClientEnv(cfg string) ([]string, error) {
+	env := []string{"PATH=" + os.Getenv("PATH"), "DOCKER_CONFIG=" + cfg, "HOME=" + cfg}
+	if host := os.Getenv("CIPHERMEND_DOCKER_HOST"); host != "" {
+		socket, ok := strings.CutPrefix(host, "unix://")
+		if !ok || !filepath.IsAbs(socket) || socket == "/" || filepath.Clean(socket) != socket ||
+			strings.ContainsAny(socket, "?#%:\\\r\n\t") {
+			return nil, errBackend
+		}
+		env = append(env, "DOCKER_HOST="+host)
+	}
+	return env, nil
+}
+
 func docker(ctx context.Context, image string, source []byte, script string, args ...string) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -87,9 +107,13 @@ func docker(ctx context.Context, image string, source []byte, script string, arg
 		return nil, -1, errBackend
 	}
 	defer os.RemoveAll(cfg)
+	env, err := dockerClientEnv(cfg)
+	if err != nil {
+		return nil, -1, err
+	}
 	command := func(ctx context.Context, argv ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", argv...)
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "DOCKER_CONFIG=" + cfg, "HOME=" + cfg}
+		cmd.Env = env
 		cmd.WaitDelay = 3 * time.Second
 		return cmd
 	}

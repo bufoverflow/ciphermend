@@ -261,6 +261,27 @@ func TestForeignBotsAndDismissals(t *testing.T) {
 	}
 }
 
+func TestNPMUpdateAlreadyOpen(t *testing.T) {
+	p := proposal()
+	p.Package = "crypto-js"
+	p.Fixed = "4.2.0"
+	p.Files = map[string][]byte{"package-lock.json": []byte("exact approved lockfile"), "package.json": []byte("shared range")}
+	g := &github{t: t, pr: existing(), head: headSHA}
+	g.pr.User.Login = "dependabot[bot]"
+	g.pr.Head.Ref = "dependabot/npm_and_yarn/crypto-js"
+	r := repo(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/pulls/4/files" {
+			fmt.Fprintf(w, `[{"filename":"package-lock.json","sha":%q,"status":"modified"}]`, blobID(p.Files["package-lock.json"]))
+			return
+		}
+		g.handle(w, req)
+	})
+	d, err := r.Publish(t.Context(), p)
+	if err != nil || d.State != "external-bot" || g.written != 0 {
+		t.Fatalf("unexpected delivery: %+v %v", d, err)
+	}
+}
+
 func TestPromotionRace(t *testing.T) {
 	g := &github{t: t, race: true}
 	r := repo(t, g.handle)

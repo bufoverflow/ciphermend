@@ -1,0 +1,20 @@
+[
+  {
+    "name": "crypto-js",
+    "version": "4.1.1",
+    "dist": {
+      "integrity": "sha512-o2JlM7ydqd3Qk9CA0L4NL6mTzU2sdx96a+oOfPu8Mkl/PK51vSyoi8/rQ8NknZtk44vq15lmhAj9CIAGwgeWKw==",
+      "tarball": "https://registry.npmjs.org/crypto-js/-/crypto-js-4.1.1.tgz"
+    },
+    "dependencies": {}
+  },
+  {
+    "name": "crypto-js",
+    "version": "4.2.0",
+    "dist": {
+      "integrity": "sha512-KALDyEYgpY+Rlob/iriUtjV6d5Eq+Y191A5g4UqLAi8CyGP9N1+FdVbkc1SxKc2r4YAYqG8JzO2KGL+AizD70Q==",
+      "tarball": "https://registry.npmjs.org/crypto-js/-/crypto-js-4.2.0.tgz"
+    },
+    "dependencies": {}
+  }
+]

@@ -73,9 +73,10 @@ The example still queries `api.osv.dev`. To use a local catalog, replace `osv_ur
 
 The bearer token grants access to the repository report, review requests and suppressions. Keep it separate from GitHub credentials.
 
-Both backends use the same validator image. For hosted validation, preload the image on the worker host.
+Use the same pinned image per language on both backends. For hosted validation, preload each configured image on the worker host.
+For [JavaScript](javascript.md), set `js_image` and supply reviewed npm metadata in `npm_catalog_file` for dependency repairs.
 The Docker engine must enforce cgroup v2 limits of two CPUs, 2 GiB of memory and 256 processes.
-The validator runs offline. Supply the approved dependency graphs in `/opt/proxy` inside the image.
+The validator runs offline. Supply the approved Go dependency graphs in `/opt/proxy` inside the Go image.
 The [example build](examples/build-proxy.sh) covers a small fixture. The stock Go image lacks the project’s dependency cache.
 If you only use hosted validation, skip to step 4.
 
@@ -86,7 +87,7 @@ Protect both default branches and review changes to either workflow.
 
 1. Set `public_url` to the HTTPS origin of the controller, with no path or trailing slash.
 2. Set `CIPHERMEND_URL` to that origin in the [reusable workflow](../.github/workflows/worker.yml).
-3. Set `CIPHERMEND_IMAGE` to the same digest-pinned image as the controller’s `image` field. Allow the runner to pull it.
+3. Set `CIPHERMEND_IMAGE` for Go and `CIPHERMEND_JS_IMAGE` for JavaScript to match the controller’s `image` and `js_image` fields. Allow the runner to pull the required images.
 4. Commit the reviewed workflow and the supervisor source together in the operator repository. Record the full 40-character commit SHA.
 5. Set `workflow_ref` to `OWNER/REPO/.github/workflows/worker.yml@SHA` with the actual owner, repository and SHA.
 6. Copy the [caller](examples/worker.yml) to `.github/workflows/ciphermend.yml` in the adopting repository. Replace the entire `uses` value with that exact `workflow_ref`.
@@ -108,7 +109,7 @@ For a private operator repository, complete these steps before you merge the cal
 The reusable workflow exposes this token only to its Git fetch step.
 Anyone who can change the caller workflow could use that credential to read the operator repository.
 
-The controller calls [workflow dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) on the default branch with one opaque `job_id`.
+The controller calls [workflow dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) on the default branch with an opaque `job_id`. JavaScript jobs also set the boolean input `javascript` to preload the correct image. Update both workflows and pin their new revision when enabling this feature.
 The pinned REST version `2026-03-10` must return HTTP 200 and `workflow_run_id`.
 The controller checks the [OIDC identity](https://docs.github.com/en/actions/reference/security/oidc) against that run, the repository, both workflows and the exact source commit.
 It accepts the first attempt on a GitHub-hosted runner. A manual dispatch or rerun cannot claim the job.
@@ -151,7 +152,7 @@ To pause new PRs while the App maintains existing work, set `pull_requests.open_
 
 The App opens drafts from `ciphermend/<digest>`. The title and label identify `integration` or `core-library` repairs.
 Write maintainer notes outside the marked section. The App replaces that section with current evidence and release notes.
-The App associates matching Dependabot or Renovate Go upgrades and leaves their branches and PRs untouched.
+The App recognizes matching Dependabot or Renovate Go upgrades and identical npm lockfile updates. It leaves their branches and PRs untouched.
 
 The App uses [conditional ref updates](https://docs.github.com/en/graphql/reference/git#updaterefs) to replace only the recorded branch head.
 A human commit stops automatic replacement. Close an unmerged App PR to dismiss that repair target. Reopen it to resume review.
@@ -169,5 +170,5 @@ Keep merge queue checks in CI that tests the actual group SHA. The App never mer
 | --- | --- |
 | GitHub source | Up to 20,000 Git tree entries, 16 MiB per file, 64 MiB compressed and 256 MiB expanded. Links, submodules or archive content that differs from Git stop the review. |
 | Repository configuration | One YAML document up to 64 KiB. |
-| Validation | One root Go module on Linux amd64 with cgo off. Up to 20,000 files, 8 MiB each and 64 MiB total. Nested modules, workspaces and vendored trees stop validation. |
+| Validation | Linux amd64, one root Go module with cgo off or one [JavaScript project](javascript.md). Up to 20,000 files, 8 MiB each and 64 MiB total. See [worker limits](../internal/worker/README.md) for excluded layouts. |
 | Publication | Up to 100 UTF-8 file additions or replacements and 4 MiB total. The publisher rejects deletions and changes under `.github`. |

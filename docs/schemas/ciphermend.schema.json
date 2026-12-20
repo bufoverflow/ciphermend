@@ -184,9 +184,16 @@
       "type": "object",
       "additionalProperties": false,
       "default": {
-        "profile": "auto"
+        "profile": "auto",
+        "javascript": "both"
       },
       "properties": {
+        "javascript": {
+          "type": "string",
+          "enum": ["node", "browser", "both"],
+          "default": "both",
+          "description": "Required JavaScript test environments. Browser validation uses headless Chromium."
+        },
         "profile": {
           "type": "string",
           "minLength": 1,

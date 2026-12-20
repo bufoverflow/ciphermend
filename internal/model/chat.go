@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 )
@@ -87,6 +88,13 @@ func advisoryMetadata(data []byte) ([]byte, error) {
 		return nil, bad
 	}
 	name, from, to := fields["module"], fields["from"], fields["to"]
+	if inventory.SupportedNPM(name) {
+		a, b := "v"+from, "v"+to
+		if len(a) > 64 || len(b) > 64 || semver.Canonical(a) != a || semver.Canonical(b) != b || semver.Prerelease(a) != "" || semver.Prerelease(b) != "" || semver.Compare(a, b) >= 0 {
+			return nil, bad
+		}
+		return json.Marshal(fields)
+	}
 	switch name {
 	case "golang.org/x/crypto", "filippo.io/edwards25519", "github.com/cloudflare/circl",
 		"github.com/golang-jwt/jwt/v4", "github.com/golang-jwt/jwt/v5", "github.com/ProtonMail/go-crypto":

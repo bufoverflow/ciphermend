@@ -151,7 +151,15 @@ func (a *auth) equivalent(ctx context.Context, pr pull, p Proposal) (bool, error
 		}
 		for _, f := range files {
 			data, ok := p.Files[f.Filename]
-			if !ok || path.Base(f.Filename) != "go.mod" || f.Status == "removed" {
+			if !ok || f.Status == "removed" {
+				continue
+			}
+			// The exact lockfile commits to both the selected release and
+			// the archive integrity. A manifest range alone proves neither.
+			if f.Filename == "package-lock.json" && f.SHA == blobID(data) {
+				return true, nil
+			}
+			if path.Base(f.Filename) != "go.mod" {
 				continue
 			}
 			if f.SHA == blobID(data) {

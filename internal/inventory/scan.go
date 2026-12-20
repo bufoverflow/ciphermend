@@ -22,10 +22,11 @@ type Options struct {
 	Include func(path string) bool
 	// GoList provides the output of go list -m -json all in a sandbox at
 	// the given checkout-relative module directory. Nil means manifest only.
-	GoList  func(ctx context.Context, dir string) ([]byte, error)
-	OSVURL  string // Service root such as https://api.osv.dev. Empty disables HTTP.
-	Client  *http.Client
-	Catalog []byte // Operator-provided JSON array of OSV records, never repository data.
+	GoList     func(ctx context.Context, dir string) ([]byte, error)
+	OSVURL     string // Service root such as https://api.osv.dev. Empty disables HTTP.
+	Client     *http.Client
+	Catalog    []byte // Operator-provided JSON array of OSV records, never repository data.
+	NPMCatalog []byte // Trusted array of exact npm registry version documents.
 	// PreviousIDs refreshes earlier source IDs even after they vanish from a batch.
 	PreviousIDs []string
 }
@@ -62,6 +63,7 @@ type Use struct {
 
 type Dependency struct {
 	Path           string `json:"path"`
+	Location       string `json:"location,omitempty"`
 	Ecosystem      string `json:"ecosystem"`
 	Name           string `json:"name"`
 	Version        string `json:"version"`
@@ -71,6 +73,7 @@ type Dependency struct {
 	Replaced       bool   `json:"replaced,omitempty"`
 	manifestSHA256 string
 	editable       bool
+	npm            *npmState
 }
 
 type Finding struct {
@@ -91,6 +94,9 @@ type Finding struct {
 	Aliases        []string `json:"aliases"`
 	Sources        []Source `json:"sources"`
 	ManifestSHA256 string   `json:"manifest_sha256"`
+	LockSHA256     string   `json:"lock_sha256,omitempty"`
+	RegistrySHA256 string   `json:"registry_sha256,omitempty"`
+	npm            *npmUpgrade
 	// Binds a freshly verified result to the recipe. Deserializing a report
 	// cannot turn untrusted input into permission to propose an upgrade.
 	verified [32]byte
@@ -138,6 +144,8 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 	}
 	defer dir.Close()
 	count, size := 0, 0
+	// WalkDir visits package-lock.json before package.json in the same directory.
+	locked := make(map[string]bool)
 	err = fs.WalkDir(dir.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -167,11 +175,11 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		}
 		kind := strings.ToLower(path.Ext(name))
 		switch entry.Name() {
-		case "go.mod", "package-lock.json", "requirements.txt":
+		case "go.mod", "package.json", "package-lock.json", "requirements.txt":
 			kind = entry.Name()
 		default:
 			switch kind {
-			case ".go", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
+			case ".go", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
 			default:
 				r.Coverage.Unsupported++
 				switch kind {
@@ -189,11 +197,18 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 			case "go.mod":
 				err = r.goModule(ctx, dir, name, data, opts)
 			case "package-lock.json":
-				err = r.npmLock(name, data)
+				err = r.npmLock(dir, name, data, opts)
+				locked[path.Dir(name)] = err == nil
+			case "package.json":
+				err = r.npmManifest(name, data, locked[path.Dir(name)])
 			case "requirements.txt":
 				r.requirements(name, data)
 			case ".go":
 				err = r.goSource(name, data)
+			case ".js", ".mjs", ".cjs", ".jsx":
+				err = r.javascript(ctx, name, data, jsOptions{module: kind != ".cjs"})
+			case ".html", ".htm":
+				err = r.htmlSource(ctx, name, data)
 			default:
 				r.otherSource(name, kind, data)
 			}

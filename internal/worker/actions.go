@@ -107,7 +107,11 @@ func actions(ctx context.Context, c *http.Client, env func(string) string, run e
 		return errActions
 	}
 	j := session.Job
-	if !j.valid() || j.ID != id || j.SourceSHA != env("GITHUB_SHA") || strconv.FormatInt(j.RepoID, 10) != env("GITHUB_REPOSITORY_ID") || j.Image != env("CIPHERMEND_IMAGE") {
+	image := env("CIPHERMEND_IMAGE")
+	if j.Runtime != "" {
+		image = env("CIPHERMEND_JS_IMAGE")
+	}
+	if !j.valid() || j.ID != id || j.SourceSHA != env("GITHUB_SHA") || strconv.FormatInt(j.RepoID, 10) != env("GITHUB_REPOSITORY_ID") || j.Image != image {
 		return errContract
 	}
 	endpoint := origin + "/v1/jobs/" + id

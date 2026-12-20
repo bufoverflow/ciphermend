@@ -26,14 +26,16 @@ import (
 )
 
 type Settings struct {
-	AppID    int64                    `json:"app_id"`
-	BaseURL  string                   `json:"public_url"`
-	Workflow string                   `json:"workflow_ref"`
-	Image    string                   `json:"image"`
-	OSVURL   string                   `json:"osv_url"`
-	Catalog  string                   `json:"catalog_file"`
-	Profiles map[string]model.Profile `json:"profiles"`
-	Grants   []Grant                  `json:"repositories"`
+	AppID      int64                    `json:"app_id"`
+	BaseURL    string                   `json:"public_url"`
+	Workflow   string                   `json:"workflow_ref"`
+	Image      string                   `json:"image"`
+	JSImage    string                   `json:"js_image"`
+	OSVURL     string                   `json:"osv_url"`
+	Catalog    string                   `json:"catalog_file"`
+	NPMCatalog string                   `json:"npm_catalog_file"`
+	Profiles   map[string]model.Profile `json:"profiles"`
+	Grants     []Grant                  `json:"repositories"`
 }
 type Grant struct {
 	ID           int64        `json:"id"`
@@ -59,16 +61,17 @@ type Remote interface {
 	Dispatch(context.Context, string, string, map[string]string) (int64, error)
 }
 type Service struct {
-	DB      *bolt.DB
-	C       Settings
-	Secret  []byte
-	Catalog []byte
-	Grants  map[int64]Grant
-	Remote  func(context.Context, Grant) (Remote, error)
-	Run     func(context.Context, string, worker.Job) (worker.Result, error)
-	Verify  func(context.Context, string, worker.Identity) error
-	jobs    sync.Map
-	active  sync.Map
+	DB         *bolt.DB
+	C          Settings
+	Secret     []byte
+	Catalog    []byte
+	NPMCatalog []byte
+	Grants     map[int64]Grant
+	Remote     func(context.Context, Grant) (Remote, error)
+	Run        func(context.Context, string, worker.Job) (worker.Result, error)
+	Verify     func(context.Context, string, worker.Identity) error
+	jobs       sync.Map
+	active     sync.Map
 }
 type Record struct {
 	Key        string         `json:"key"`
@@ -189,7 +192,15 @@ func (s *Service) Init(client *forge.Client) error {
 			return errors.New("use a catalog or OSV service, not both")
 		}
 	}
-	if !regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[0-9a-f]{64}$`).MatchString(s.C.Image) {
+	if s.C.NPMCatalog != "" {
+		data, err := os.ReadFile(s.C.NPMCatalog)
+		if err != nil {
+			return err
+		}
+		s.NPMCatalog = data
+	}
+	pin := regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[0-9a-f]{64}$`)
+	if s.C.Image == "" && s.C.JSImage == "" || s.C.Image != "" && !pin.MatchString(s.C.Image) || s.C.JSImage != "" && !pin.MatchString(s.C.JSImage) {
 		return errors.New("expected a digest-pinned validation image")
 	}
 	tokens := map[string]bool{string(s.Secret): true}

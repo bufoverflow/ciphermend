@@ -1,0 +1,30 @@
+[
+  {
+    "id": "GHSA-xwcq-pm8m-c4vf",
+    "modified": "2026-09-10T03:49:58.831533491Z",
+    "aliases": [
+      "CVE-2023-46233"
+    ],
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "crypto-js"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.2.0"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]
