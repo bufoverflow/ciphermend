@@ -135,7 +135,7 @@ func (v *jsScan) named(s *jsScope, node js.Node, name string) {
 		v.declarations(s, s, x.List, x.Token == token.CONST)
 	case *js.FunctionDeclaration:
 		if id := x.Function.Name; id != nil {
-			s.define(id.Name.String(), jsBinding{})
+			s.define(id.Name.String(), jsBinding{init: x.Function, scope: s})
 		}
 		walk(x.Function)
 	case *js.FunctionLiteral:
@@ -143,13 +143,15 @@ func (v *jsScan) named(s *jsScope, node js.Node, name string) {
 			name = jsConsumer(x.Name)
 		}
 		s = s.function(name)
+		s.expr = x
 		if x.Name != nil {
-			s.define(x.Name.Name.String(), jsBinding{})
+			s.define(x.Name.Name.String(), jsBinding{init: x, scope: s})
 		}
 		v.parameters(s, x.ParameterList)
 		walk(x.Body)
 	case *js.ArrowFunctionLiteral:
 		s = s.function(name)
+		s.expr = x
 		v.parameters(s, x.ParameterList)
 		walk(x.Body)
 	case *js.ExpressionBody:

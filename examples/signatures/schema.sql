@@ -1,0 +1,4 @@
+CREATE TABLE artifacts (
+  id BIGINT PRIMARY KEY,
+  signature VARBINARY(512) NOT NULL
+);

@@ -7,6 +7,9 @@
 - Faster AI-assisted crypto breakages motivate continuous maintenance.
 - Any repository that adopts the bot is a potential target.
 - Installation, PRs, maintenance, and repository controls should feel like Dependabot.
+- Each company selects its repositories and supplies its own provider credentials. Each repository controls its model budget within the installation grant.
+- Treat refusal and fallback as review outcomes. Use local call-graph context and bounded caching to control repeat charges.
+- Prefer staged verification for incompatible migrations. Include a Compute & Storage Impact Diff in every PR.
 - Changes should include resource costs and prepare the normal release workflow.
 - Cover integration repairs and repairs inside core cryptographic libraries.
 - Clearly label the two scopes because core-library repairs have greater correctness risk.
@@ -21,13 +24,13 @@
 ## Decisions still open
 
 Source-code processing boundaries, retention, supported ecosystems, and application resource limits remain open.
-The monthly model budget amount and reset convention remain open.
+Each repository chooses its monthly model budget. The implementation uses UTC calendar months.
 The exact automated checks depend on each repair type and supported implementation.
 Do not treat proposed defaults below as user-approved answers.
 
 ## Proposed repository experience
 
-1. Install the GitHub App for selected repositories.
+1. Install the GitHub App for selected repositories. Register company credentials in the controller and select a profile, budget and schedule per repository.
 2. Detect supported ecosystems and build an evidence-backed inventory.
 3. Reassess on relevant changes, advisory updates, policy changes, and a configured schedule.
 4. Prepare focused patches and run relevant checks in isolation.

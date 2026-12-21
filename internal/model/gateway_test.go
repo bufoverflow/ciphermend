@@ -76,12 +76,12 @@ func TestGatewayDedup(t *testing.T) {
 			t.Error("bad request")
 		}
 		charge := int64(13)
-		json.NewEncoder(w).Encode(Response{Operation: req.Operation, Charge: &charge, Note: "verified case"})
+		json.NewEncoder(w).Encode(Response{Operation: req.Operation, Charge: &charge, Note: "verified case", Model: req.Model})
 	}))
 	defer s.Close()
 	g := Gateway{Ledger: ledger(t), Profile: Profile{URL: s.URL, Name: "adapter", MaxCharge: 30}, Token: "example", Client: s.Client()}
 	for range 2 {
-		r, e := g.Review(context.Background(), 1, 50, "k", "same")
+		r, e := g.Review(context.Background(), 1, 50, "k", metadata())
 		if e != nil || r.Note != "verified case" {
 			t.Fatal(r, e)
 		}
@@ -89,7 +89,9 @@ func TestGatewayDedup(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("dispatched %d times", n)
 	}
-	if _, e := g.Review(context.Background(), 1, 50, "k", "different"); e != ErrConflict {
+	m := metadata()
+	m["advisory"] = "GO-2025-9999"
+	if _, e := g.Review(context.Background(), 1, 50, "k", m); e != ErrConflict {
 		t.Fatal(e)
 	}
 }

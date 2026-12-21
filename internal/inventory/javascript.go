@@ -55,6 +55,7 @@ func jsBudget(data []byte) bool {
 type jsOptions struct {
 	module bool
 	inline bool
+	offset int
 	typed  *tsSource
 }
 
@@ -105,6 +106,7 @@ func (r *Report) javascript(ctx context.Context, name string, data []byte, mode 
 		w.scope.invalidate(w.target)
 	}
 	var uses []Use
+	var consumers []*jsScope
 	for _, q := range scan.calls {
 		if len(r.Uses)+len(uses) >= maxEntries {
 			break
@@ -132,8 +134,12 @@ func (r *Report) javascript(ctx context.Context, name string, data []byte, mode 
 		if mode.inline {
 			evidence += " (inline HTML script)"
 		}
+		consumers = append(consumers, q.scope.fn)
 		uses = append(uses, Use{Path: name, Line: pos.Line, Column: pos.Column, Language: language, Provider: ref.provider,
 			API: ref.api, Algorithm: algorithm, Purpose: purpose, Consumer: q.scope.consumer, Evidence: evidence})
+	}
+	if r.graph != nil {
+		r.graph.javascript(name, data, mode, scan.calls, consumers, len(r.Uses))
 	}
 	r.Uses = append(r.Uses, uses...)
 	r.Gaps = append(r.Gaps, language+" AST covers direct built-in and crypto-js calls with static aliases. Runtime overrides, wrappers, dynamic imports, computed members and algorithm arguments may be unresolved.")
@@ -187,6 +193,7 @@ func (v jsRef) member(key string) jsRef {
 
 type jsScope struct {
 	parent, fn *jsScope
+	expr       js.Expression
 	consumer   string
 	names      map[string]*jsBinding
 }

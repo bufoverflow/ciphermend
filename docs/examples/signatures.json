@@ -1,0 +1,17 @@
+[
+  {
+    "id": "artifact-v2",
+    "title": "Prepare dual signature verification for v2 artifacts",
+    "scope": "integration",
+    "mechanism": "signature-migration",
+    "runtime": "node",
+    "path": "artifact.mjs",
+    "original_sha256": "2c69112a256a9298d5b81301f8e6616c340a1b22dc09b3b7048b7bd9beeb4a52",
+    "signature": {"from": "ES256", "to": "SLH-DSA-SHA2-128s"},
+    "test_path": "artifact.ciphermend.mjs",
+    "regression": "TestDualSignature",
+    "basis": "The reviewed artifact v2 contract requires both P-256 and FIPS 205 signatures on the same version-bound message.",
+    "compatibility": "Keep the existing v1 entry point. Deploy the v2 reader before switching any callers.",
+    "recovery": "Pause v2 issuance and retain both reader paths for previously issued artifacts."
+  }
+]

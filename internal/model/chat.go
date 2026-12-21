@@ -27,11 +27,14 @@ type TokenReceipt struct {
 	ID         string `json:"id"`
 	Prompt     int64  `json:"prompt_tokens"`
 	Completion int64  `json:"completion_tokens"`
+	CacheWrite int64  `json:"cache_write_tokens,omitempty"`
+	CacheRead  int64  `json:"cache_read_tokens,omitempty"`
 }
 
 var (
 	operationID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	modelName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
+	workspaceID = regexp.MustCompile(`^wrkspc_[A-Za-z0-9_-]{1,128}$`)
 	advisoryID  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,127}$`)
 	errProfile  = errors.New("invalid model endpoint, adapter or charge bound")
 )
@@ -40,26 +43,37 @@ var (
 func (p Profile) Validate() error {
 	u, err := url.Parse(p.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		!modelName.MatchString(p.Name) || p.MaxCharge <= 0 {
+		!modelName.MatchString(p.Name) || p.MaxCharge <= 0 || p.FallbackHeader != "" && !headerName.MatchString(p.FallbackHeader) {
 		return errProfile
 	}
 	switch p.Adapter {
 	case "", "metered":
-		if p.Chat != nil {
+		if p.Chat != nil || p.Messages != nil {
 			return errProfile
 		}
 	case "chat-completions":
 		c := p.Chat
-		if c == nil || !c.Enforced || c.MaxPrompt < 1 || c.MaxPrompt > 65536 || c.MaxCompletion < 1 || c.MaxCompletion > 4096 {
+		if p.Messages != nil || !c.valid() {
 			return errProfile
 		}
 		if quote, ok := c.charge(c.MaxPrompt, c.MaxCompletion); !ok || quote > p.MaxCharge {
+			return errProfile
+		}
+	case "anthropic-messages":
+		if p.Chat != nil || p.Messages == nil || p.Messages.WorkspaceID != "" && !workspaceID.MatchString(p.Messages.WorkspaceID) {
+			return errProfile
+		}
+		if quote, ok := p.Messages.quote(); !ok || quote > p.MaxCharge {
 			return errProfile
 		}
 	default:
 		return errProfile
 	}
 	return nil
+}
+
+func (c *ChatPricing) valid() bool {
+	return c != nil && c.Enforced && c.MaxPrompt >= 1 && c.MaxPrompt <= 65536 && c.MaxCompletion >= 1 && c.MaxCompletion <= 4096
 }
 
 // Use integer nanodollars for both reservations and receipts. Check every
@@ -121,13 +135,9 @@ type chatRequest struct {
 	Store      bool          `json:"store"`
 }
 
-func (p Profile) chatRequest(metadata []byte) ([]byte, error) {
-	data, err := advisoryMetadata(metadata)
-	if err != nil {
-		return nil, err
-	}
+func (p Profile) chatRequest(data []byte, prompt string) ([]byte, error) {
 	body, err := json.Marshal(chatRequest{Model: p.Name, Completion: p.Chat.MaxCompletion, Messages: []chatMessage{
-		{Role: "system", Content: instruction},
+		{Role: "system", Content: prompt},
 		{Role: "user", Content: string(data)},
 	}})
 	if err != nil {

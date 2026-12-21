@@ -22,7 +22,9 @@ Use existing answers before you ask questions.
 Ask only questions that affect the next deliverable, then develop that deliverable.
 Read [product-contract.md](references/product-contract.md) for settled decisions and unresolved scope choices.
 Keep unresolved choices explicit instead of silently turning them into product requirements.
-Detect supported ecosystems in the adopting repository rather than requiring a fixed portfolio.
+Detect supported ecosystems in each enrolled repository.
+Follow the [company setup guide](../../docs/signature-migrations.md) for installation grants and credential ownership.
+Keep the company's provider key in the controller secret store, outside repository configuration and worker environments.
 Default deeper reviews to weekly and honor each repository's configured schedule.
 Keep checks triggered by relevant code changes and advisories independent of that schedule.
 Apply the repository's monthly model budget to every trigger.
@@ -39,6 +41,10 @@ Allow tests and other work without model calls to continue within normal worker 
 Report incomplete validation explicitly and preserve drafts until their promotion conditions pass.
 Never exceed the cap automatically because a finding appears urgent.
 Read the monthly budget contract in [product-contract.md](references/product-contract.md) before you implement enforcement.
+
+Use the bounded local caller graph to identify reusable decisions. Send only approved advisory coordinates or the four signature migration fields.
+Check model identity, refusal signals and fallback notices even on HTTP success. Discard unexpected responses and retain uncertain charges for reconciliation.
+Never retry a refusal through another route. A provider cache hit cannot establish evidence or replace validation.
 
 ## Inventory each cryptographic use
 
@@ -103,11 +109,19 @@ Hash-based signatures are signature candidates, not universal replacements for e
 Avoid selecting replacements solely by bit count or algorithm name.
 Use maintained implementations and established protocols instead of inventing primitives or hybrid constructions.
 
+For a reviewed signature migration, deploy verification before issuance. Keep legacy verification separately authorized.
+Require both signatures over the same version-bound input for the dual format. Never retry rejected dual inputs as legacy.
+For key exchange, require a protocol-specific migration plan with peer compatibility tests.
+
 When required peers, formats, or providers cannot support a change, produce an actionable migration plan.
 Distinguish keep, investigate, patch-candidate, coordinated-migration, and blocked outcomes.
 Continue inventory and independent fixes when one finding cannot proceed.
 
 ## Validate correctness and resource costs
+
+Include a Compute & Storage Impact Diff on every PR. Use `-format impact` to preview it with the same configuration and recipes.
+Show raw, encoded and transition sizes. Compare schema, protobuf, token and transport constraints, and separate synthetic operation timings from production measurements.
+Keep signature migrations in draft when capacity is uncertain or measured operation limits are exceeded.
 
 Define acceptance conditions before you edit code.
 For reproducible defects, demonstrate the defect before the repair and its absence afterward.

@@ -164,3 +164,19 @@ requires matching TypeScript and esbuild versions across all six measurements.
 Compiler failures and missing evidence block promotion. See the
 [TypeScript guide](../../docs/typescript.md) for the test protocol, defaults
 and supported project layouts.
+
+## Signature operation measurements
+
+A [signature migration](../../docs/signature-migrations.md) uses the Node.js
+profile and a pinned runtime supporting the named SLH-DSA parameter set.
+The candidate adds a named verifier and a regression module. The same
+regression must fail on the baseline and pass on the candidate. Ordinary
+tests still run on both snapshots.
+
+After validation, the supervisor runs an embedded benchmark separately in a
+fresh offline container. It passes only the approved target name. Synthetic
+keys and a 1 KiB input never mix with repository tests or provider credentials.
+Three samples each cover signing and verification for ES256, SLH-DSA and
+the pair. The controller requires the expected toolchain, counts, widths and
+positive timing values. Optional microsecond ceilings apply to the median of
+the paired operations. A failing ceiling keeps the PR in draft.

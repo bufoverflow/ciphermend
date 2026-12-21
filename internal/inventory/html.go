@@ -116,7 +116,7 @@ func (r *Report) htmlSource(ctx context.Context, name string, data []byte) error
 			}
 			pos := page.Position(start)
 			first := len(r.Uses)
-			if err := r.javascript(ctx, name, data[start:offset], jsOptions{module: kind == "module", inline: true}); err != nil {
+			if err := r.javascript(ctx, name, data[start:offset], jsOptions{module: kind == "module", inline: true, offset: start}); err != nil {
 				failure = err
 			}
 			for i := first; i < len(r.Uses); i++ {

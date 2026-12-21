@@ -105,6 +105,11 @@ func TestApprovalAndRevalidation(t *testing.T) {
 		t.Fatalf("want draft then promotion, got %d writes", len(r.published))
 	}
 	p := r.published[1]
+	for _, pr := range r.published {
+		if strings.Count(pr.Body, "## Compute & Storage Impact Diff") != 1 {
+			t.Fatal("missing impact section on ordinary repair")
+		}
+	}
 	if p.ExpectedHead == "" || p.Scope != "core-library" || !strings.Contains(p.Body, "Build measurements") || !strings.Contains(p.ReleaseNotes, "Recovery") || st.Records[p.Key].Validation.Files != nil {
 		t.Fatal("incorrect evidence, prior head, or release preparation")
 	}

@@ -92,7 +92,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.NextReview = c.Reviews.Deep.Next(now)
 	}
 	st.Config = c
-	policy := repair.Digest([]any{c, g.recipes, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	policy := repair.Digest([]any{c, g.recipes, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
@@ -153,6 +153,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	st.SHA = sha
 	st.Policy = policy
 	var problems []error
+	requiresReview := false
 	for _, p := range candidates {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -160,7 +161,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		if !s.live(st) {
 			return errRevoked
 		}
-		rec := Record{Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
+		rec := Record{Impact: p.Impact, Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
 		rec.Basis = active[p.Key()]
 		for _, related := range p.Related {
 			rec.Related = append(rec.Related, related.ID)
@@ -194,12 +195,26 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			if rec.Reason == "" {
 				rec.Reason = "repair requires reconciliation"
 			}
-			if rec.Delivery.State == "ready-for-review" && g.Publish && s.live(st) {
-				if e := repo.Invalidate(ctx, rec.Delivery.Number, rec.Delivery.Head); e == nil {
+		}
+		// Repeated checks on the same revision can lose a model decision
+		// or exceed a timing limit. Never retain an earlier ready delivery.
+		if rec.State == "blocked" || rec.State == "needs-review" {
+			if rec.Delivery.State == "ready-for-review" && g.Publish {
+				if !s.live(st) {
+					return errRevoked
+				}
+				switch e := repo.Invalidate(ctx, rec.Delivery.Number, rec.Delivery.Head); {
+				case e == nil:
 					rec.Delivery.State = "investigation-draft"
+				case errors.Is(e, forge.ErrStale):
+					rec.Delivery.State = "human-adopted"
+					rec.State = rec.Delivery.State
+				default:
+					problems = append(problems, e)
 				}
 			}
 		}
+		requiresReview = requiresReview || (p.Signature != nil && rec.Reason != "")
 		st.Records[rec.Key] = rec
 	}
 	st.Status = "complete"
@@ -209,6 +224,9 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		conclusion = "action_required"
 	} else if st.Deferred {
 		st.Status = "deferred_budget"
+	} else if requiresReview {
+		st.Status = "needs-review"
+		conclusion = "action_required"
 	}
 	if g.Publish && s.live(st) {
 		summary := fmt.Sprintf("Maintenance review %s. Inspected %d files, with %d unsupported, %d excluded and %d failed. Static inventory does not establish production reachability. See the authenticated repository report for details.", st.Status, report.Coverage.Completed, report.Coverage.Unsupported, report.Coverage.Excluded, report.Coverage.Failed)
@@ -231,29 +249,10 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		rec.Reason = "Missing approved image or policy for validation profile " + job.Profile()
 		return errors.New("validation profile unavailable")
 	}
-	// Only approved, public advisory metadata crosses the model boundary.
-	if profile, ok := s.C.Profiles[g.Profile]; ok && f.Advisory != "" {
-		gateway := model.Gateway{Ledger: model.Ledger{DB: s.DB}, Profile: profile, Token: os.Getenv(profile.TokenEnv)}
-		limit, _ := c.Budget.Monthly.Nanos()
-		key := repair.Digest([]any{g.ID, st.SHA, st.Policy, rec.Key, rec.Basis})
-		response, err := gateway.Review(ctx, g.ID, limit, key, map[string]string{"module": f.Package, "from": f.Current, "to": f.Fixed, "advisory": f.Advisory})
-		switch {
-		case err == nil:
-			rec.ModelNote = response.Note
-			rec.ModelState = "reviewed"
-			if response.Investigation {
-				rec.ModelState = "investigation_suggested"
-			}
-		case errors.Is(err, model.ErrDeferred):
-			st.Deferred = true
-			rec.ModelState = "deferred_budget"
-		case errors.Is(err, model.ErrPending):
-			rec.ModelState = "provider_charge_unresolved"
-			st.Deferred = true
-		default:
-			rec.ModelState = "provider_unavailable"
-			st.Deferred = true
-		}
+	if !s.modelReview(ctx, g, st, p, rec) {
+		rec.State = "needs-review"
+		rec.Reason = "The required migration proposal is unavailable. No new patch was published."
+		return nil
 	}
 	publish := func(files map[string][]byte, ready bool) error {
 		if !g.Publish {
@@ -278,6 +277,10 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 				body += " Required JavaScript tests run in " + label + "."
 			}
 		}
+		if rec.ModelState != "" {
+			body += "\n\nModel review status `" + rec.ModelState + "`."
+		}
+		body += "\n\n" + p.ImpactMarkdown(rec.Validation)
 		if rec.Validation != nil && rec.Validation.Passed {
 			body += "\n\n" + measurement(*rec.Validation)
 		}
@@ -294,7 +297,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			body += "\n\n**Higher-risk change inside the cryptographic library.** Review the compatibility contract and regression test before merging."
 		}
 		if !ready {
-			if rec.Validation != nil && rec.Validation.Passed {
+			if rec.Validation != nil && rec.Validation.Passed && rec.Reason != "" {
+				body += "\n\n**Rollout blocked.** " + rec.Reason
+			} else if rec.Validation != nil && rec.Validation.Passed {
 				body += "\n\nValidation passed. Repository policy leaves promotion to a maintainer."
 			} else {
 				body += "\n\nInvestigation draft. The repair has not cleared all readiness conditions. " + rec.Reason
@@ -367,6 +372,14 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	}
 	rec.Evidence = "fix-validated"
 	rec.State = "validated"
+	if reason := p.Hold(result); reason != "" {
+		rec.Reason = reason
+		rec.State = "needs-review"
+		if !c.PRs.Drafts {
+			return nil
+		}
+		return publish(resultFiles, false)
+	}
 	return publish(resultFiles, c.PRs.Promote)
 }
 

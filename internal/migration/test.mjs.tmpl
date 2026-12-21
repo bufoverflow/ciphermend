@@ -1,0 +1,22 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { Buffer } from 'node:buffer'
+import * as subject from './@@source@@'
+
+export function TestDualSignature() {
+  const verify = subject.verifyDualArtifact
+  if (typeof verify !== 'function') return false
+  const ec = generateKeyPairSync('ec', {namedCurve: 'prime256v1'})
+  const slh = generateKeyPairSync('@@type@@')
+  const payload = Buffer.from('example issuer, test audience, object 1')
+  const msg = Buffer.concat([Buffer.from('artifact-v2\0ES256+@@name@@\0'), payload])
+  const legacy = {key: ec.privateKey, dsaEncoding: 'ieee-p1363'}
+  const a = sign('sha256', msg, legacy)
+  const b = sign(null, msg, slh.privateKey)
+  const valid = (m, x, y) => verify(m, x, y, ec.publicKey, slh.publicKey)
+  return a.length === 64 && b.length === @@bytes@@ && valid(payload, a, b) === true &&
+    valid(payload, a, undefined) === false && valid(payload, undefined, b) === false &&
+    valid(payload, a, Buffer.alloc(b.length)) === false && valid(payload, Buffer.alloc(64), b) === false &&
+    valid(payload, sign('sha256', payload, legacy), b) === false &&
+    valid(Buffer.from('other object'), a, b) === false &&
+    verify(payload, a, b, slh.publicKey, ec.publicKey) === false
+}

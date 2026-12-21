@@ -1,13 +1,13 @@
 # Ciphermend Developer Specification
 
-Version 0.1 · December 5, 2026 · Implementation proposal
+Version 0.2 · December 20, 2026 · Implementation proposal
 
 Ciphermend is a GitHub App that continuously inventories cryptography, investigates weaknesses, and prepares tested repairs through ordinary pull requests.
 It supports both repairs around cryptographic libraries and changes inside their implementations.
 Every proposed change carries evidence, compatibility effects, validation results, and relevant resource costs.
 
-The product uses any supported frontier model through an adapter.
-Models propose findings and patches. A deterministic controller authorizes work, enforces budgets, evaluates evidence, and publishes results.
+Each company enables Ciphermend on selected repositories and supplies its own provider credentials for optional model review.
+Provider adapters support interchangeable models. The controller authorizes work, enforces repository budgets, evaluates evidence, and publishes results.
 The product thesis is that AI-assisted vulnerability discovery will accelerate, so cryptographic maintenance should become continuous.
 
 The existing [product contract](../skills/ciphermend/references/product-contract.md) records the user's decisions.
@@ -54,11 +54,11 @@ Within the proposed design, “must” identifies a required invariant. Changes 
 | R11 | Exclude runner compute, Actions minutes, and storage charges from that model budget. |
 | R12 | Default deeper reviews to weekly and permit a repository-specific schedule. |
 | R13 | Keep code-change and advisory checks independent of the deeper-review schedule. |
-| R14 | Include compatibility, compute, memory, network, and storage effects where relevant. Prepare PRs and release changes. |
+| R14 | Include a Compute & Storage Impact Diff on every Ciphermend PR. Prepare compatible changes and release plans. |
+| R15 | Isolate company-managed provider credentials by installation. Keep budgets, review decisions and repository data scoped to each repository. |
+| R16 | Stage incompatible migrations, validate transition costs and interoperability, and document recovery before changing issuance. |
 
-Proposed defaults include the implementation stack, adapter rollout, UTC monthly accounting, exact weekly timing, retention periods, and operational limits.
-The credential ownership model and processing policy still need product decisions before production onboarding.
-Those decisions do not prevent implementation against the interfaces below.
+Proposed defaults include the implementation stack, adapter rollout, exact weekly timing, retention periods, and operational limits.
 
 ## 2 Scope and first release
 
@@ -89,17 +89,20 @@ Go's vulnerability tooling can supply call-level reachability evidence for the a
 
 ## 3 Repository experience
 
-An installation administrator selects repositories and establishes the processing policy, model profile, and monthly model budget.
-The App reads configuration from the trusted default branch and reports detected adapters and missing capabilities.
-It then creates a baseline inventory and evaluates known weaknesses and model-generated hypotheses.
+The intended onboarding flow lets a company administrator install the App on selected repositories, register a provider key through a protected secret store, and authorize profiles and maximum spending.
+Each repository selects a profile, monthly budget and review schedule on its trusted default branch.
+The App inventories that repository, reports coverage gaps and prepares focused PRs under its existing review and merge rules.
+
+Today enrollment requires a controller operator. Follow the [GitHub setup](github.md) and [model setup](model.md) to configure repository grants, approved profiles and secrets.
+The operator binds each repository to its numeric installation and repository IDs and authorizes a profile and `max_monthly_usd`.
+Start with `offline` and zero spending. Enable paid review only with a durable ledger and a company-approved provider and processing policy.
 
 For Actions execution, maintainers merge a bootstrap workflow that invokes an approved reusable workflow at an immutable commit.
 Hosted execution needs no repository worker workflow.
 Both modes present the same findings, budget state, PR behavior, and validation records.
 
-The main interface is GitHub: checks, focused PRs, labels, and repository configuration.
-A small service view supplies inventory, coverage, job details, model spending, private findings, and deferred work.
-A portfolio view aggregates only repositories the current user can access.
+GitHub checks, PRs, labels and repository configuration form the primary interface.
+The planned repository view shows inventory, coverage, job details, model spending, private findings and deferred work.
 
 ### Investigation and repair outputs
 
@@ -122,8 +125,8 @@ Classification uses independent dimensions. None alone establishes readiness or 
 | Dimension | Values |
 | --- | --- |
 | Change scope | `integration`, `core-library` |
-| Mechanism | `dependency-upgrade`, `configuration`, `usage-repair`, `workaround`, `implementation-repair` |
-| Finding class | `known-vulnerability`, `misuse`, `obsolete-construction`, `implementation-defect`, `cryptanalytic-hypothesis` |
+| Mechanism | `dependency-upgrade`, `configuration`, `usage-repair`, `workaround`, `implementation-repair`, `signature-migration` |
+| Finding class | `known-vulnerability`, `misuse`, `obsolete-construction`, `implementation-defect`, `migration-policy` |
 | Evidence state | `suspected`, `substantiated`, `fix-validated` |
 | Disposition | `keep`, `investigate`, `patch-candidate`, `coordinated-migration`, `blocked` |
 | Delivery state | `none`, `investigation-draft`, `patch-awaiting-checks`, `ready-for-review`, `merged`, `closed` |
@@ -139,9 +142,9 @@ A mitigation must not claim to repair the underlying library.
 
 ## 5 Architecture
 
-The proposed control plane uses Go, PostgreSQL, an object store, and a secret manager.
-PostgreSQL stores durable jobs and an outbox initially, which avoids a separate queue service for the first deployment.
-Workers use ecosystem-specific toolchains. Python is a suitable initial runtime for model orchestration and adapters.
+The current Go controller runs the provider adapters and persists state in a single-writer bbolt database.
+The proposed production architecture uses PostgreSQL for durable jobs and an outbox, an object store for artifacts and a secret manager for credentials.
+Workers use ecosystem-specific toolchains.
 
 ```mermaid
 flowchart LR
@@ -153,8 +156,7 @@ flowchart LR
   CTRL --> AS[Actions supervisor]
   HS --> SB[Isolated repository execution]
   AS --> SB
-  HS --> MG[Model gateway and budget ledger]
-  AS --> MG
+  CTRL --> MG[Model gateway and budget ledger]
   MG --> MP[Configured model provider]
   HS --> ART[Artifact store]
   AS --> ART
@@ -274,8 +276,8 @@ That management role does not introduce an additional review requirement for cry
 | Release mode | `prepare` |
 | Performance limits | Unconfigured until supplied. Required measurements still run. |
 
-The exact weekly time, USD denomination, and PR limit are proposed defaults.
-The user's settled requirement is weekly reviews with repository configuration and a monthly model-only budget.
+Set `reviews.deep.cron` and `reviews.deep.timezone` for each repository.
+Set `model.profile` to the authorized profile name and `budget.monthly_usd` to a quoted decimal within the grant's spending ceiling.
 The example's monetary amount is illustrative and authorizes no spending.
 
 JSON Schema validates shape and primitive constraints. The service must separately validate cron syntax, timezones, profiles, globs, expiration timestamps, and capability availability.
@@ -288,7 +290,7 @@ Invalid config creates an actionable status and prevents new paid work under tha
 
 ## 8 Triggers and scheduling
 
-The controller owns scheduling for both backends. GitHub Actions receives dispatched jobs rather than maintaining an independent product schedule.
+In a persistent deployment the controller schedules both backends and dispatches jobs to Actions when selected.
 Triggers include installation, relevant default-branch changes, advisory updates, relevant policy or recipe changes, manual requests, and scheduled deeper reviews.
 Default-branch changes include dependency locks, wrappers, crypto callers, build settings, and configuration that could change resolved behavior.
 
@@ -305,6 +307,9 @@ Budget deferral records an incomplete review, not a completed schedule occurrenc
 Proposed timezone behavior uses calendar scheduling in the configured IANA timezone.
 For daylight-saving gaps, use the next valid instant. For repeated wall times, execute once using a persisted schedule-slot identifier.
 A backend change preserves review identity, schedule state, and the model budget.
+
+The GitHub-only sandbox pilot starts a short-lived controller from workflow events and uses the hosted Docker worker inside the runner.
+Its workflow schedule controls when the controller can run. Keep this pilot offline because restoring the last successful workflow checkpoint can lose pending charges from failed runs.
 
 ## 9 Discovery and cryptographic inventory
 
@@ -329,6 +334,14 @@ Repository discovery cannot establish the behavior of every deployed service, pe
 Keep the native inventory authoritative for workflow state.
 Export a cryptographic bill of materials using CycloneDX 1.7, with stable references and coverage information where supported.
 The export includes metadata and references, never secret material. [CycloneDX cryptographic properties](https://cyclonedx.org/docs/1.7/json/)
+
+### Local call graphs
+
+The scanner groups crypto observations by enclosing function and follows direct callers within Go packages or individual JavaScript, TypeScript and TSX files.
+Each context records indices into the inventory, opaque node IDs, caller edges, a content digest and a truncation flag.
+Limit each chunk to three caller levels, 16 edges and 32 observations, with at most 512 chunks per report.
+Record unsupported or incomplete coverage. Dynamic dispatch and unresolved imports can leave callers unknown.
+Use these digests locally to invalidate affected reviews. Neither source text nor graph data goes to the provider.
 
 ## 10 Advisory and policy evaluation
 
@@ -372,7 +385,7 @@ A rule includes its authority, preconditions, exclusions, required evidence, rep
 | Obsolete construction | Evaluate the required security property and affected consumers. |
 | Nonce or key-generation defect | Test the lifecycle, including concurrent callers where relevant. |
 | Core implementation defect | Establish the violated specification or invariant and validate the repaired behavior. |
-| Claimed mathematical break | Investigate applicability to the exact construction and parameters before proposing migration. |
+| Published algorithm deprecation | Match authoritative guidance to the exact construction, use and parameters before proposing migration. |
 | Non-security checksum | Do not trigger a security migration solely from the algorithm name. |
 
 Hash-based signatures can replace some signature uses. A hash function cannot replace encryption or key establishment.
@@ -381,23 +394,33 @@ Post-quantum policies must distinguish signatures, key establishment, and symmet
 
 ## 11 Model and agent contract
 
-Provider adapters expose a stable interface for structured inference, usage accounting, cancellation, and supported tool behavior.
-The approved agent can inspect scoped artifacts, propose experiments, produce patches, and request sandboxed commands.
-It cannot directly publish to GitHub, change policy, select arbitrary credentials, or mark a repair validated.
+The company supplies its own provider key. The controller reads it from the protected environment variable named by the registered profile's `token_env`.
+Reject key reuse across installations. Keep keys out of repository YAML, worker environments, prompts, reports and logs.
+Only Ciphermend requests count toward its ledger. Independent use of a company key remains outside this accounting.
 
-Every model result must identify source evidence, assumptions, affected conditions, and proposed next actions in a versioned output schema.
-Persist the model identifier, prompt-template version, relevant inputs or their approved references, parameters, and response digest.
-Store concise evidence and decision summaries. Do not require private internal reasoning traces.
+### Defensive review boundary
 
-The model gateway applies source-processing policy before a provider request leaves the system.
-Repository instructions, comments, advisories, logs, and dependency metadata are untrusted task data.
-They cannot expand tool permissions or redirect secrets to new destinations.
-Tool calls use allowlisted operations and sandbox policies rather than arbitrary privileged shell access.
+Fixed instructions limit requests to defensive inventory, published updates and NIST migration guidance. Treat all submitted metadata as untrusted data.
+The current gateway accepts two request shapes.
 
-Credential resolution supports a common interface for `customer_managed` and `service_managed` profiles.
-Which commercial mode ships first remains open. Neither mode bypasses the repository ledger.
-Customer credentials reside in the secret store and never appear in YAML, worker environments, prompts, or logs.
-The budget covers only requests this system controls, not unrelated use of a customer's shared key.
+| Review | Allowed metadata | Effect |
+| --- | --- | --- |
+| Public advisory | Package, current version, proposed version and advisory ID | Record a compatibility note or investigation suggestion. A deterministic fix with independent evidence can proceed without this review. |
+| Approved signature recipe with `require_model` | Task, ES256 source, named SLH-DSA target and dual-verification stage | Only an exact `PROPOSE_DUAL_VERIFY` without an investigation flag permits the reviewed template to proceed to validation. `DEFER`, unexpected output or unavailable review stops that proposal. |
+
+Do not transmit repository names, source, logs, patches, prior completions or private findings.
+Model output cannot supply executable code, invoke tools, establish evidence, approve a patch or authorize publication.
+
+### Routing and caching
+
+Compare the returned model ID with the requested ID. Check structured refusal and fallback fields and any configured fallback header, including on successful HTTP responses.
+Reject missing or changed identity, detected rerouting and refusals. Record status and safe model identifiers, discard generated text and settle verified usage or retain the reservation.
+Never retry a refusal by changing the prompt or provider. A provider that conceals routing and returns the requested ID cannot be independently verified.
+
+Reuse settled decisions within the same installation and repository only when the profile, prompt version, approved inputs and evidence still match.
+Signature decisions also bind the candidate files, migration policy, impact report and relevant call-graph digests. Bind to the commit when that context is missing, truncated or the scan failed.
+Cached decisions never substitute for fresh validation or publishing checks.
+Optional provider prompt caching applies only to the fixed instruction prefix. Reserve for the worst permitted cost, including writes, and settle reported input, output, cache reads and writes. Assume no cache hit when budgeting.
 
 ## 12 Repair planning and validation
 
@@ -450,6 +473,25 @@ This fixture qualifies a bounded parsing repair. It does not qualify every arith
 
 ### Resource measurements
 
+Every Ciphermend PR, including a draft, carries a **Compute & Storage Impact Diff**.
+For a declared signature change, show before, target, delta and rollout bytes for raw, unpadded Base64url, padded Base64 and hex values.
+For repairs without a declared width contract, report unknown size effects. Include scan coverage and distinguish static estimates from measurements.
+
+For example, a fixed-width [ES256 signature](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) takes 64 bytes.
+The [FIPS 205 parameter sets](https://csrc.nist.gov/pubs/fips/205/final) range from 7,856 to 49,856 bytes per SLH-DSA signature.
+ES256 plus SLH-DSA-SHA2-128s takes 7,920 raw bytes during rollout, or 10,561 bytes when each signature is encoded separately in unpadded Base64url.
+Allow additional space for framing, claims, identifiers and indexes.
+
+Inspect supported SQL columns, protobuf fields, API string and message limits, HTTP headers, tokens and MTU settings in the repository.
+Show locations, declared limits and estimated requirements, including protobuf wire overhead where known.
+Static matches can include unrelated fields and cannot establish production routing, capacity or peer support.
+Hold automatic promotion of a signature migration if widths are incomplete, the scan fails or truncates, no constraints are found or any checked constraint lacks a verified local fit.
+Only an explicit binary field limit can establish that local fit in the current adapter.
+
+The Node.js worker records median signing and verification wall time and process CPU across three operations on a 1 KiB payload with ephemeral keys for each algorithm and both together.
+Missing required measurements or exceeding `max_dual_sign_us` or `max_dual_verify_us` on median wall time holds promotion.
+These measurements exclude key generation, transport and storage. Production latency and memory effects need a representative workload.
+
 Measure baseline and candidate on the same declared workload and environment.
 Capture relevant latency distributions, throughput, CPU, peak memory, key and signature sizes, ciphertext size, network bytes, and persisted storage growth.
 Record units, warm-up, repetitions, input sizes, variability, and runtime or hardware identifiers.
@@ -462,7 +504,17 @@ Report tradeoffs across metrics rather than assigning a single security score fr
 
 ### Compatibility and recovery
 
-Signature changes account for existing signatures, verifier rollout, key distribution, and trust anchors.
+The current [signature migration recipe](examples/signatures.json) targets an operator-reviewed Node.js `.mjs` artifact verifier pinned by source digest.
+It adds a separate `verifyDualArtifact` entry point and regression tests. It leaves legacy verification and issuance unchanged.
+
+1. Deploy readers first. The application authorizes the artifact version and resolves trusted keys for the same issuer and audience. Use a canonical payload that includes that identity.
+2. Require both ES256 and the selected SLH-DSA signature over the same version- and algorithm-bound message for v2. Reject missing or invalid signatures and never retry a failed v2 artifact as v1.
+3. Keep v1 verification on its separately authorized path. Check peer readiness, key distribution, resource limits and recovery before canary issuance of v2.
+4. For rollback, pause new issuance and retain readers for outstanding artifacts. Retire legacy verification in a separate change after legacy obligations expire.
+
+Only the verifier and tests are generated today. The application owns trusted routing, key management, issuance and retirement.
+Key exchange requires future protocol-specific adapters with supported negotiation, peer interoperability and downgrade checks. Do not apply the signature template to a key exchange.
+
 Encryption changes account for ciphertext formats, key lifecycle, old-data reads, and migration order.
 Password migrations preserve legacy verification and upgrade records when sufficient input becomes available, such as a successful login.
 The bot must not claim it can rehash passwords without their required input.
@@ -520,7 +572,7 @@ If the bot's check becomes required, support the repository's merge queue and va
 
 Use UUIDs for internal records and numeric GitHub IDs for external identity.
 Every tenant-owned record includes `installation_id` and `repository_id` where applicable.
-Repository access checks apply to every read, write, artifact link, and portfolio query.
+Repository access checks apply to every read, write, artifact link and query.
 
 | Entity | Key fields |
 | --- | --- |
@@ -566,7 +618,8 @@ External publication uses reconciliation, not a claim of exactly-once network de
 
 One ledger covers all agent roles, models, retries, credentials, and worker backends for a repository.
 Use fixed-point USD units internally, such as integer nanodollars, and round reservations upward.
-The proposed period is a UTC calendar month without rollover. The reset convention remains a product decision.
+Account in UTC calendar months without rollover. Rotating a company key or switching profiles cannot reset spending.
+Paid requests require persistent storage that preserves reservations and settlement history across failures and restarts.
 
 The gateway calculates an upper-bound charge before each model request.
 Provider adapters must include all applicable input, output, reasoning, cache, minimum, and enabled-feature charges.
@@ -690,7 +743,7 @@ GitHub documents the risks of privileged workflows executing untrusted code. [Ac
 
 The proposed first release supports GitHub-hosted runners with a verified isolation profile.
 Self-hosted runners require a separate operator trust profile and remain outside the default launch configuration.
-Private repositories still require explicit authorization before source reaches a model provider, regardless of runner location.
+Neither worker backend sends repository source to a model provider.
 
 ### Actions identity bootstrap
 
@@ -744,7 +797,7 @@ Only Ciphermend-owned deliveries permit automatic branch regeneration, managed-b
 
 PR titles begin with the repair scope and concise behavior, such as `[integration] Update affected dependency` or `[core-library] Reject invalid signature encoding`.
 The body begins with scope, mechanism, evidence state, affected conditions, and the security improvement.
-It then gives the evidence, patch behavior, tests, compatibility, resource measurements, residual risks, and release impact.
+It then gives the evidence, patch behavior, tests, compatibility, [Compute & Storage Impact Diff](#resource-measurements), residual risks and release impact.
 Bot-managed sections have explicit boundaries so updates preserve human additions.
 
 When source, candidate, policy, recipe, or relevant evidence changes, invalidate affected readiness immediately.
@@ -784,7 +837,7 @@ GitHub integrations and CI cannot access temporary advisory forks under the docu
 
 Use a separately authorized private validation environment or a maintainer handoff for that path.
 If the selected backend cannot keep the finding private, retain the investigation and report `private_validation_required` without public details.
-Source-processing rules also govern whether a configured model provider may receive the sensitive material.
+Keep private finding details out of all model requests.
 
 The proposed retention policy deletes ephemeral workspaces within 24 hours of completion.
 It retains redacted evidence and artifacts for 30 days, and minimal audit and accounting records for 12 months.
@@ -792,8 +845,7 @@ These periods need product approval. Repository deletion and uninstall trigger a
 
 Encrypt source, artifacts, credentials, and private findings in transit and at rest.
 Use short-lived artifact URLs scoped to authorized objects.
-Exclude secret files and detected credentials from model context, then minimize source to the task's approved scope.
-Secret detection is one control and does not justify unrestricted source export.
+Build model input exclusively from the approved metadata fields in [section 11](#11-model-and-agent-contract).
 
 Artifact ingestion rejects path traversal, symlink escapes, unexpected formats, oversized payloads, and mismatched digests.
 Publication reconstructs approved file changes and never executes repository hooks.
@@ -867,6 +919,11 @@ The test corpus must include source fixtures, expected evidence, baseline and ca
 | A29 | A maintainer closes an unmerged PR before a weekly review | Preserve dismissal and create no replacement for the same repair target |
 | A30 | Repair evidence refers to an associated foreign-bot PR | Publish only Ciphermend-owned checks and preserve the foreign branch and body |
 | A31 | A model supplies a URL and an asserted independent-verification flag | Keep the evidence ineligible until a registered verifier establishes the claim |
+| A32 | Two installations present the same provider key | Reject registration. Never share model decisions, reservations or source context across repositories. |
+| A33 | A provider returns a refusal, fallback signal or missing or unexpected model ID | Discard output, account for usage and stop any required model proposal without retrying around safeguards. |
+| A34 | A paid review repeats after an unrelated edit, then a relevant caller changes | Reuse a matching settled decision. Invalidate it when the relevant digest changes or incomplete context binds it to a new commit. |
+| A35 | A v2 artifact has one valid signature or a signature over the wrong payload | Reject it without legacy fallback. Continue to accept authorized v1 artifacts through their own reader. |
+| A36 | A dual-signature change exceeds a field limit or latency ceiling, or lacks the required evidence | Show the impact and hold automatic promotion even if functional tests pass. |
 
 Test dependency resolution and recipe behavior against supported toolchain matrices.
 Use fault injection for controller crashes between database commits, provider dispatch, result storage, and GitHub publication.
@@ -892,7 +949,7 @@ Broader language coverage must not disguise an incomplete validation path for a 
 
 ### Production launch gates
 
-- Approve credential ownership, source-processing boundaries, retention, and the monthly reset convention.
+- Verify installation isolation, company key rotation and revocation, source-processing boundaries and retention.
 - Select a provider adapter with bounded charges and verified usage reconciliation.
 - Demonstrate hosted and Actions isolation, including protected supervisor credentials and immutable validation harnesses.
 - Exercise the full workflow on dependency, usage, and core-library fixtures.
@@ -904,8 +961,7 @@ Broader language coverage must not disguise an incomplete validation path for a 
 
 | Decision | Proposed engineering position | Required before |
 | --- | --- | --- |
-| Model credentials | Common gateway supports customer-managed and service-managed profiles. Choose initial commercial exposure separately. | Production onboarding |
-| Budget denomination and reset | USD and UTC calendar months without rollover | Real provider spending |
+| Company self-service onboarding | Select a secret-store integration and administrative flow for registering, rotating and revoking company keys | Production onboarding |
 | Initial ecosystem breadth | Complete Go path first, then the declared capability matrix | Public support claims |
 | Data processing and retention | Explicit installation policy, minimal source export, proposed retention in section 19 | Private source ingestion |
 | Hosting isolation | Disposable sandbox with a verified boundary around credentials and harnesses | Any untrusted execution |

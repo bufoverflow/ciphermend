@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/bufoverflow/ciphermend/internal/config"
 	"github.com/bufoverflow/ciphermend/internal/forge"
+	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
 	"github.com/bufoverflow/ciphermend/internal/repair"
@@ -38,18 +40,19 @@ type Settings struct {
 	Grants     []Grant                  `json:"repositories"`
 }
 type Grant struct {
-	ID           int64        `json:"id"`
-	Installation int64        `json:"installation_id"`
-	Name         string       `json:"name"`
-	Ceiling      config.Money `json:"max_monthly_usd"`
-	Profile      string       `json:"profile"`
-	Recipes      string       `json:"recipes_file"`
-	AllowActions bool         `json:"allow_actions"`
-	AllowHosted  bool         `json:"allow_hosted"`
-	Publish      bool         `json:"publish"`
-	TokenEnv     string       `json:"api_token_env"`
-	token        string
-	recipes      []repair.Recipe
+	ID            int64        `json:"id"`
+	Installation  int64        `json:"installation_id"`
+	Name          string       `json:"name"`
+	Ceiling       config.Money `json:"max_monthly_usd"`
+	Profile       string       `json:"profile"`
+	Recipes       string       `json:"recipes_file"`
+	AllowActions  bool         `json:"allow_actions"`
+	AllowHosted   bool         `json:"allow_hosted"`
+	Publish       bool         `json:"publish"`
+	TokenEnv      string       `json:"api_token_env"`
+	token         string
+	providerToken string
+	recipes       []repair.Recipe
 }
 type Remote interface {
 	Snapshot(context.Context, string) (string, error)
@@ -61,31 +64,36 @@ type Remote interface {
 	Dispatch(context.Context, string, string, map[string]string) (int64, error)
 }
 type Service struct {
-	DB         *bolt.DB
-	C          Settings
-	Secret     []byte
-	Catalog    []byte
-	NPMCatalog []byte
-	Grants     map[int64]Grant
-	Remote     func(context.Context, Grant) (Remote, error)
-	Run        func(context.Context, string, worker.Job) (worker.Result, error)
-	Verify     func(context.Context, string, worker.Identity) error
-	jobs       sync.Map
-	active     sync.Map
+	DB          *bolt.DB
+	C           Settings
+	Secret      []byte
+	Catalog     []byte
+	NPMCatalog  []byte
+	Grants      map[int64]Grant
+	ModelClient *http.Client
+	Remote      func(context.Context, Grant) (Remote, error)
+	Run         func(context.Context, string, worker.Job) (worker.Result, error)
+	Verify      func(context.Context, string, worker.Identity) error
+	jobs        sync.Map
+	active      sync.Map
 }
 type Record struct {
-	Key        string         `json:"key"`
-	FindingID  string         `json:"finding_id"`
-	Related    []string       `json:"related,omitempty"`
-	Basis      string         `json:"basis_digest"`
-	Evidence   string         `json:"evidence"`
-	State      string         `json:"state"`
-	Reason     string         `json:"reason,omitempty"`
-	Notes      string         `json:"release_notes,omitempty"`
-	ModelNote  string         `json:"model_note,omitempty"`
-	ModelState string         `json:"model_state,omitempty"`
-	Validation *worker.Result `json:"validation,omitempty"`
-	Delivery   forge.Delivery `json:"delivery"`
+	RequestedModel string         `json:"requested_model,omitempty"`
+	ReportedModel  string         `json:"reported_model,omitempty"`
+	ChargePending  bool           `json:"charge_pending,omitempty"`
+	Impact         impact.Report  `json:"impact"`
+	Key            string         `json:"key"`
+	FindingID      string         `json:"finding_id"`
+	Related        []string       `json:"related,omitempty"`
+	Basis          string         `json:"basis_digest"`
+	Evidence       string         `json:"evidence"`
+	State          string         `json:"state"`
+	Reason         string         `json:"reason,omitempty"`
+	Notes          string         `json:"release_notes,omitempty"`
+	ModelNote      string         `json:"model_note,omitempty"`
+	ModelState     string         `json:"model_state,omitempty"`
+	Validation     *worker.Result `json:"validation,omitempty"`
+	Delivery       forge.Delivery `json:"delivery"`
 }
 type State struct {
 	ID                int64                    `json:"id"`
@@ -210,6 +218,7 @@ func (s *Service) Init(client *forge.Client) error {
 		}
 		tokens[os.Getenv(p.TokenEnv)] = true
 	}
+	providerOwners := map[string]int64{}
 	for _, g := range s.C.Grants {
 		g.token = os.Getenv(g.TokenEnv)
 		if g.ID <= 0 || g.Installation <= 0 || g.Profile == "" || strings.Count(g.Name, "/") != 1 || len(g.token) < 24 || tokens[g.token] || s.Grants[g.ID].ID != 0 {
@@ -219,7 +228,13 @@ func (s *Service) Init(client *forge.Client) error {
 		if _, e := g.Ceiling.Nanos(); e != nil {
 			return e
 		}
-		if _, ok := s.C.Profiles[g.Profile]; !ok && g.Profile != "offline" {
+		if profile, ok := s.C.Profiles[g.Profile]; ok {
+			g.providerToken = os.Getenv(profile.TokenEnv)
+			if previous := providerOwners[g.providerToken]; previous != 0 && previous != g.Installation {
+				return errors.New("provider credentials must be isolated by installation")
+			}
+			providerOwners[g.providerToken] = g.Installation
+		} else if g.Profile != "offline" {
 			return errors.New("unregistered model profile")
 		}
 		origin, parseErr := url.Parse(s.C.BaseURL)

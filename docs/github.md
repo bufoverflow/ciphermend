@@ -68,7 +68,7 @@ For restricted code, review these transfers before enrollment. Use an approved l
 | `api_token_env` | Name of the variable that holds the controller API token for this repository |
 
 The example grant enables hosted validation and disables publication.
-For this pilot, set `model.profile` to `offline` and `budget.monthly_usd` to `'0.00'` in the repository configuration.
+For an offline pilot, set `model.profile` to `offline` and `budget.monthly_usd` to `'0.00'` in the repository configuration. For paid reviews, follow the [company onboarding guide](signature-migrations.md) and protect the controller's persistent ledger.
 The example still queries `api.osv.dev`. To use a local catalog, replace `osv_url` with `catalog_file`.
 
 The bearer token grants access to the repository report, review requests and suppressions. Keep it separate from GitHub credentials.

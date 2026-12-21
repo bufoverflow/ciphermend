@@ -1,0 +1,13 @@
+openapi: 3.1.0
+info:
+  title: Artifact example
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Artifact:
+      type: object
+      properties:
+        signature:
+          type: string
+          maxLength: 1024

@@ -9,23 +9,26 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/bufoverflow/ciphermend/internal/migration"
 )
 
 type Job struct {
-	ID         string            `json:"job_id"`
-	RepoID     int64             `json:"repository_id"`
-	SourceSHA  string            `json:"source_sha"`
-	Digest     string            `json:"digest"`
-	Image      string            `json:"image"`
-	Files      map[string][]byte `json:"files"`
-	Module     string            `json:"module,omitempty"`
-	From       string            `json:"from,omitempty"`
-	Version    string            `json:"version,omitempty"`
-	Runtime    string            `json:"runtime,omitempty"`
-	TypeScript bool              `json:"typescript,omitempty"`
-	TestPath   string            `json:"test_path,omitempty"`
-	Regression string            `json:"regression,omitempty"`
-	Limits     Limits            `json:"limits"`
+	Signature  *migration.Signature `json:"signature,omitempty"`
+	ID         string               `json:"job_id"`
+	RepoID     int64                `json:"repository_id"`
+	SourceSHA  string               `json:"source_sha"`
+	Digest     string               `json:"digest"`
+	Image      string               `json:"image"`
+	Files      map[string][]byte    `json:"files"`
+	Module     string               `json:"module,omitempty"`
+	From       string               `json:"from,omitempty"`
+	Version    string               `json:"version,omitempty"`
+	Runtime    string               `json:"runtime,omitempty"`
+	TypeScript bool                 `json:"typescript,omitempty"`
+	TestPath   string               `json:"test_path,omitempty"`
+	Regression string               `json:"regression,omitempty"`
+	Limits     Limits               `json:"limits"`
 }
 
 type Limits struct {
@@ -54,6 +57,7 @@ type Sample struct {
 	ArtifactBytes int64 `json:"artifact_bytes"`
 }
 type Result struct {
+	Signature  *SignatureCosts   `json:"signature_costs,omitempty"`
 	JobID      string            `json:"job_id"`
 	Digest     string            `json:"digest"`
 	SourceSHA  string            `json:"source_sha"`
@@ -86,6 +90,9 @@ var (
 )
 
 func (j Job) valid() bool {
+	if j.Signature != nil && (!j.Signature.Valid() || j.Runtime != "node" || j.Module != "" || j.Regression != migration.TestName) {
+		return false
+	}
 	if !jobIDPattern.MatchString(j.ID) || j.RepoID < 1 || !digestPattern.MatchString(j.Digest) ||
 		!commitPattern.MatchString(j.SourceSHA) || !imagePattern.MatchString(j.Image) || len(j.Files) == 0 {
 		return false
@@ -134,6 +141,9 @@ func CheckResult(j Job, r Result) error {
 		if _, ok := j.Files[name]; !ok && (j.Runtime != "" || j.Module == "" || name != "go.sum" || !hasChecksum(data, j.Module, j.Version)) {
 			return errContract
 		}
+	}
+	if !r.Signature.matches(j.Signature, r.Toolchain) {
+		return errMeasurement
 	}
 	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {
 		return errMeasurement

@@ -8,6 +8,12 @@ Each pull request identifies **integration** work, such as a dependency update o
 
 [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-developer-spec.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
+## Enable Ciphermend for a company
+
+Each company controls its GitHub installation, provider credentials and the maximum monthly model spend for each repository. Repository owners choose the schedule and a budget within that ceiling. The pilot uses operator-managed enrollment and a persistent controller database. [Set up a company and preview a migration](docs/signature-migrations.md).
+
+Every generated PR includes a **Compute & Storage Impact Diff**. The first signature recipe prepares a Node.js verifier that requires both ES256 and SLH-DSA on new artifacts and keeps legacy readers available. [See an example draft held by a 512-byte column and an 8 KiB header limit](docs/examples/signature-impact.md).
+
 ## Try TypeScript and TSX locally
 
 The [TSX sample](examples/typescript/badge.tsx) renders a digest badge. Its original code hashes the entire backing buffer when the caller passes a smaller view. The [repair](docs/examples/typescript.json) corrects that behavior and adds a typed regression test.
@@ -115,9 +121,9 @@ Verify `GET /healthz`, the repository status and the source SHA before turning o
 ### What happens on a review
 
 1. A signed webhook, manual request, startup or schedule queues work. Scheduled reviews default to Monday at 09:00 UTC. Repositories can set a five-field cron and IANA timezone. Push and advisory checks are independent. A push can also trigger policy and open-PR reconciliation.
-2. The controller checks its enrollment, reads a verified default-branch snapshot and applies repository policy within operator limits. An optional [model profile](docs/model.md) receives only public advisory coordinates. The one monthly USD budget per repository covers model use across backends. It excludes storage, compute and Actions minutes.
+2. The controller checks its enrollment, reads a verified default-branch snapshot and applies repository policy within operator limits. An optional [model profile](docs/model.md) receives public advisory coordinates or four approved signature migration fields. Source and local call graphs stay out of model requests. The one monthly USD budget per repository covers model use across backends. It excludes storage, compute and Actions minutes.
 3. The bot plans an upgrade or applies a [reviewed conformance recipe](docs/examples/interop.json) selected by the operator’s `recipes_file`. Workarounds must specify residual exposure and a removal condition. Private recipes stay out of PRs and worker execution.
-4. A model review can request an investigation draft for an eligible public change. The controller requires an approved diff. Model output cannot supply executable code, verification evidence or publication permission. Independent validation continues when a model call is deferred.
+4. A model review can request an investigation draft for an eligible public change. The controller requires an approved diff. Model output cannot supply executable code, verification evidence or publication permission. Independent advisory fixes can proceed when a model call is deferred. A migration that requires a model proposal waits for an accepted response on the configured route.
 5. A hosted Docker worker or the GitHub Actions supervisor compares both versions. The controller rechecks the current source, advisory records and proposed target before marking a PR ready. When `auto_promote` is off, validated PRs stay drafts. Existing repository merge rules apply to both scopes.
 6. Ciphermend checks for equivalent Dependabot or Renovate updates, preserves human edits, respects a closed PR and the open-PR limit, and includes rollback guidance. A stale base, failed test or missing measurement blocks readiness.
 
@@ -154,7 +160,7 @@ make scan ROOT=examples/typescript
 make cbom ROOT=examples/javascript > cbom.json
 ```
 
-`make check` verifies modules and formatting, runs vet and race tests, and scans all three examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
+`make check` verifies modules and formatting, runs vet and race tests, and scans all four examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
 
 ```sh
 image=$(sh docs/examples/build-js.sh)

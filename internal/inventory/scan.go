@@ -32,12 +32,15 @@ type Options struct {
 }
 
 type Report struct {
-	Uses         []Use        `json:"uses"`
-	Dependencies []Dependency `json:"dependencies"`
-	Findings     []Finding    `json:"findings"`
-	Gaps         []string     `json:"gaps"`
-	Coverage     Coverage     `json:"coverage"`
-	Withdrawn    []string     `json:"withdrawn,omitempty"`
+	Uses              []Use          `json:"uses"`
+	Dependencies      []Dependency   `json:"dependencies"`
+	Findings          []Finding      `json:"findings"`
+	Gaps              []string       `json:"gaps"`
+	Coverage          Coverage       `json:"coverage"`
+	Withdrawn         []string       `json:"withdrawn,omitempty"`
+	Contexts          []ContextChunk `json:"contexts,omitempty"`
+	ContextsTruncated bool           `json:"contexts_truncated,omitempty"`
+	graph             *callIndex
 }
 
 type Coverage struct {
@@ -146,6 +149,7 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		return r, err
 	}
 	defer dir.Close()
+	r.graph = newCallIndex()
 	count, size := 0, 0
 	// WalkDir visits package-lock.json before package.json in the same directory.
 	locked := make(map[string]bool)
@@ -233,16 +237,19 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		}
 		return nil
 	})
+	graph := r.graph
+	r.graph = nil
 	if err != nil {
 		return r, err
 	}
 	if count > maxEntries || size >= maxBytes || len(r.Uses)+len(r.Dependencies) >= maxEntries {
+		r.ContextsTruncated = true
 		r.Gaps = append(r.Gaps, "Scan limit reached. Remaining files or observations may be omitted.")
 	}
 	if r.Coverage.Unsupported > 0 {
 		r.Gaps = append(r.Gaps, fmt.Sprintf("%d files without a supported source or package format", r.Coverage.Unsupported))
 	}
-	if err = ctx.Err(); err == nil {
+	if err = graph.finish(ctx, &r); err == nil {
 		err = r.advisories(ctx, opts)
 	}
 	slices.Sort(r.Gaps)

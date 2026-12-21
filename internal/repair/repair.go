@@ -20,30 +20,35 @@ import (
 	"time"
 
 	"github.com/bufoverflow/ciphermend/internal/config"
+	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
+	"github.com/bufoverflow/ciphermend/internal/migration"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 )
 
 type Recipe struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	Scope         string `json:"scope"`
-	Mechanism     string `json:"mechanism"`
-	Path          string `json:"path"`
-	SHA           string `json:"original_sha256"`
-	Replacement   string `json:"replacement"`
-	TestPath      string `json:"test_path"`
-	Test          string `json:"test"`
-	Regression    string `json:"regression"`
-	Runtime       string `json:"runtime,omitempty"`
-	Basis         string `json:"basis"`
-	Compatibility string `json:"compatibility"`
-	Recovery      string `json:"recovery"`
-	Residual      string `json:"residual,omitempty"`
-	RemoveWhen    string `json:"remove_when,omitempty"`
-	Private       bool   `json:"private,omitempty"`
+	ID            string               `json:"id"`
+	Title         string               `json:"title"`
+	Scope         string               `json:"scope"`
+	Mechanism     string               `json:"mechanism"`
+	Path          string               `json:"path"`
+	SHA           string               `json:"original_sha256"`
+	Replacement   string               `json:"replacement,omitempty"`
+	Signature     *migration.Signature `json:"signature,omitempty"`
+	TestPath      string               `json:"test_path"`
+	Test          string               `json:"test,omitempty"`
+	Regression    string               `json:"regression"`
+	Runtime       string               `json:"runtime,omitempty"`
+	Basis         string               `json:"basis"`
+	Compatibility string               `json:"compatibility"`
+	Recovery      string               `json:"recovery"`
+	Residual      string               `json:"residual,omitempty"`
+	RemoveWhen    string               `json:"remove_when,omitempty"`
+	Private       bool                 `json:"private,omitempty"`
 }
 type Candidate struct {
+	Signature                           *migration.Signature
+	Impact                              impact.Report
 	Finding                             inventory.Finding
 	Related                             []inventory.Finding
 	Files                               map[string][]byte
@@ -101,34 +106,53 @@ func Load(data []byte) ([]Recipe, error) {
 	if d.Decode(new(any)) != io.EOF {
 		return nil, errors.New("unexpected recipe data")
 	}
+	if err := validateRecipes(recipes); err != nil {
+		return nil, err
+	}
+	return recipes, nil
+}
+
+func validateRecipes(recipes []Recipe) error {
 	seen := map[string]bool{}
 	for _, r := range recipes {
-		if r.ID == "" || seen[r.ID] || r.Title == "" || !validRecipePaths(r) || len(r.SHA) != 64 || r.Replacement == "" || r.Test == "" || len(r.Replacement)+len(r.Test) > 1<<20 || r.Basis == "" || r.Compatibility == "" || r.Recovery == "" {
-			return nil, errors.New("incomplete or unsafe repair recipe")
+		if r.ID == "" || seen[r.ID] || r.Title == "" || !validRecipePaths(r) || len(r.SHA) != 64 || len(r.Replacement)+len(r.Test) > 1<<20 || r.Basis == "" || r.Compatibility == "" || r.Recovery == "" {
+			return errors.New("incomplete or unsafe repair recipe")
+		}
+		if r.Signature != nil || r.Mechanism == "signature-migration" {
+			if r.Mechanism != "signature-migration" || r.Scope != "integration" || r.Signature == nil || !r.Signature.Valid() ||
+				r.Runtime != "node" || path.Ext(r.Path) != ".mjs" || path.Ext(r.TestPath) != ".mjs" || path.Dir(r.TestPath) != path.Dir(r.Path) ||
+				r.Replacement != "" || r.Test != "" || r.Regression != migration.TestName {
+				return errors.New("expected a reviewed Node.js dual-verification template")
+			}
+		} else if r.Replacement == "" || r.Test == "" {
+			return errors.New("missing replacement or test")
 		}
 		if _, err := hex.DecodeString(r.SHA); err != nil {
-			return nil, err
+			return err
 		}
 		switch r.Scope {
 		case "core-library":
 			if r.Mechanism != "implementation-repair" {
-				return nil, errors.New("expected implementation repair")
+				return errors.New("expected implementation repair")
 			}
 		case "integration":
-			if r.Mechanism != "usage-repair" && r.Mechanism != "workaround" {
-				return nil, errors.New("invalid integration repair")
+			if r.Mechanism != "usage-repair" && r.Mechanism != "workaround" && r.Mechanism != "signature-migration" {
+				return errors.New("invalid integration repair")
 			}
 			if r.Mechanism == "workaround" && (r.Residual == "" || r.RemoveWhen == "") {
-				return nil, errors.New("missing workaround lifecycle")
+				return errors.New("missing workaround lifecycle")
 			}
 		default:
-			return nil, errors.New("invalid recipe scope")
+			return errors.New("invalid recipe scope")
 		}
 		seen[r.ID] = true
 	}
-	return recipes, nil
+	return nil
 }
 func Plan(root string, c config.Config, report *inventory.Report, recipes []Recipe) ([]Candidate, error) {
+	if err := validateRecipes(recipes); err != nil {
+		return nil, err
+	}
 	var out []Candidate
 	targets := map[string]int{}
 	for _, f := range report.Findings {
@@ -192,12 +216,25 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 			continue
 		}
 		desc := r.Compatibility
+		if r.Signature != nil {
+			if c.Validation.JavaScript != "node" {
+				report.Gaps = append(report.Gaps, "Dual verification requires a Node.js-only policy for "+r.ID)
+				continue
+			}
+			replacement, test := r.Signature.Generate(src, r.Path)
+			if len(replacement)+len(test) > 1<<20 {
+				return nil, errors.New("generated migration exceeds repair size limit")
+			}
+			r.Replacement, r.Test = string(replacement), string(test)
+			desc += " " + r.Signature.Rollout()
+		}
 		if r.Mechanism == "workaround" {
 			desc += " Residual exposure: " + r.Residual + ". Remove when: " + r.RemoveWhen
 		}
 		f := inventory.Finding{ID: "recipe-" + r.ID, RuleID: r.ID, Path: r.Path, Scope: r.Scope, Mechanism: r.Mechanism, Title: r.Title, Description: desc, Evidence: r.Basis}
 		report.Findings = append(report.Findings, f)
 		item := Candidate{Finding: f, Regression: r.Regression, Files: map[string][]byte{r.Path: []byte(r.Replacement), r.TestPath: []byte(r.Test)}, Compatibility: desc, Recovery: r.Recovery, Private: r.Private}
+		item.Signature = r.Signature
 		if r.Runtime != "" {
 			item.TestPath, item.Runtime = r.TestPath, r.Runtime
 			item.TypeScript = report.Coverage.TypeScript > 0 || worker.IsTypeScript(r.Path) || worker.IsTypeScript(r.TestPath)
@@ -207,6 +244,19 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 			}
 		}
 		out = append(out, item)
+	}
+	if len(out) > 0 {
+		hints, err := impact.Scan(root, c.Includes)
+		if err != nil {
+			return nil, err
+		}
+		unknown := hints.Assess(0, 0, 0)
+		for i := range out {
+			out[i].Impact = unknown
+			if s := out[i].Signature; s != nil {
+				out[i].Impact = hints.Assess(64, s.RawBytes(), 64+s.RawBytes())
+			}
+		}
 	}
 	return out, nil
 }
@@ -234,6 +284,7 @@ func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Jo
 	l := c.Validation.Limits
 	j := worker.Job{ID: ID(), RepoID: repo, SourceSHA: sha, Image: image, Files: p.Files, Regression: p.Regression, Module: p.Finding.Package, From: p.Finding.Current, Version: p.Finding.Fixed, Limits: worker.Limits{LatencyPct: l.Latency, MemoryPct: l.Memory, ArtifactBytes: l.Artifact}}
 	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
+	j.Signature = p.Signature
 	j.Digest = Digest([]any{j, c, p.Finding, p.Related, j.Profile()})
 	return j
 }
@@ -241,9 +292,47 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
+	if (p.Signature == nil) != (job.Signature == nil) || p.Signature != nil && *p.Signature != *job.Signature {
+		return false
+	}
 	if job.TypeScript != p.TypeScript || job.Runtime != p.Runtime || job.TestPath != p.TestPath || job.Module != p.Finding.Package || job.From != p.Finding.Current || job.Version != p.Finding.Fixed {
 		return false
 	}
 	eligible := p.Finding.Substantiated && job.Module != "" && result.Resolved || job.Regression != "" && p.Regression == job.Regression && p.Finding.Evidence != ""
 	return eligible && worker.CheckResult(job, result) == nil
+}
+
+// ImpactMarkdown is shared by the pull request and local preview.
+func (p Candidate) ImpactMarkdown(result *worker.Result) string {
+	body := p.Impact.Markdown()
+	if s := p.Signature; s != nil {
+		body += fmt.Sprintf("\nSignature migration from %s to %s. The rollout format requires both signatures.\n", s.From, s.To)
+		if s.MaxDualSignUS > 0 {
+			body += fmt.Sprintf("\nSigning ceiling is %d µs.\n", s.MaxDualSignUS)
+		}
+		if s.MaxDualVerifyUS > 0 {
+			body += fmt.Sprintf("\nVerification ceiling is %d µs.\n", s.MaxDualVerifyUS)
+		}
+		if result != nil && result.Passed && result.Signature != nil {
+			body += "\n" + result.Signature.Markdown()
+		} else {
+			body += "\nSigning and verification timings are pending validation.\n"
+		}
+	}
+	return body
+}
+
+// A passing regression test alone cannot establish rollout compatibility.
+func (p Candidate) Hold(result worker.Result) string {
+	if p.Signature == nil {
+		return ""
+	}
+	var reasons []string
+	if p.Impact.Blocked {
+		reasons = append(reasons, "Resolve the storage and transport limits in the impact diff.")
+	}
+	if result.Signature.Exceeds(p.Signature) {
+		reasons = append(reasons, "The dual-signature operation exceeds its latency ceiling or lacks measurements.")
+	}
+	return strings.Join(reasons, " ")
 }

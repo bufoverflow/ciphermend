@@ -1,0 +1,20 @@
+// Deploy readers first. Select this entry point using trusted version policy.
+// Pass canonical bytes including the issuer, audience and artifact identity.
+// The caller resolves both trusted public keys for that same identity.
+import { verify as verifyV2Signature } from 'node:crypto'
+import { Buffer as V2Buffer } from 'node:buffer'
+
+export function verifyDualArtifact(payload, p256, slh, p256Key, slhKey) {
+  try {
+    if (!V2Buffer.isBuffer(payload) || !V2Buffer.isBuffer(p256) || !V2Buffer.isBuffer(slh) ||
+        p256.length !== 64 || slh.length !== @@bytes@@ ||
+        p256Key.type !== 'public' || slhKey.type !== 'public' ||
+        p256Key.asymmetricKeyType !== 'ec' || p256Key.asymmetricKeyDetails.namedCurve !== 'prime256v1' ||
+        slhKey.asymmetricKeyType !== '@@type@@') return false
+    const message = V2Buffer.concat([V2Buffer.from('artifact-v2\0ES256+@@name@@\0'), payload])
+    return verifyV2Signature('sha256', message, {key: p256Key, dsaEncoding: 'ieee-p1363'}, p256) &&
+      verifyV2Signature(null, message, slhKey, slh)
+  } catch {
+    return false
+  }
+}

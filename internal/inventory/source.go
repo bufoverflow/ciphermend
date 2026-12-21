@@ -118,14 +118,36 @@ func (r *Report) goSource(name string, data []byte) error {
 		}
 		providers[alias] = pkg
 	}
-	if len(providers) == 0 {
+	if len(providers) == 0 && r.graph == nil {
 		return nil
 	}
-	r.Gaps = append(r.Gaps, "Go inventory covers direct package calls. Build tags, wrappers, and method dispatch are unevaluated.")
+	if len(providers) > 0 {
+		r.Gaps = append(r.Gaps, "Go inventory covers direct package calls. Build tags, wrappers, and method dispatch are unevaluated.")
+	}
+	group := goGroup(name, tree.Name.Name)
+	fileID := contextID([]string{"go", name})
+	ordinals := make(map[string]int)
+	var initialization string
+	var initSeen bool
 	for _, decl := range tree.Decls {
 		consumer := "package initialization"
+		var node string
 		if fn, ok := decl.(*ast.FuncDecl); ok && len(fn.Name.Name) <= 128 {
 			consumer = fn.Name.Name
+			if r.graph != nil {
+				ordinals[consumer]++
+				start, end := positions.PositionFor(fn.Pos(), false), positions.PositionFor(fn.End(), false)
+				node = r.graph.node(fileID, consumer, ordinals[consumer], data[start.Offset:end.Offset])
+				if fn.Recv == nil {
+					key := group + ":" + consumer
+					if _, exists := r.graph.goDefs[key]; exists {
+						// Build-specific variants have no unique declaration.
+						r.graph.goDefs[key] = ""
+					} else if node != "" {
+						r.graph.goDefs[key] = node
+					}
+				}
+			}
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
 			if len(r.Uses) >= maxEntries {
@@ -138,6 +160,18 @@ func (r *Report) goSource(name string, data []byte) error {
 			fn := call.Fun
 			if g, ok := fn.(*ast.IndexExpr); ok {
 				fn = g.X
+			}
+			if r.graph != nil {
+				// Materialize the package node only for a top-level call. An
+				// import by itself shouldn't hash every function body twice.
+				if consumer == "package initialization" {
+					if !initSeen {
+						initialization = r.graph.node(fileID, consumer, 0, data)
+						initSeen = true
+					}
+					node = initialization
+				}
+				r.graph.goCall(node, group, fn)
 			}
 			sel, ok := fn.(*ast.SelectorExpr)
 			if !ok {
@@ -152,6 +186,9 @@ func (r *Report) goSource(name string, data []byte) error {
 				return true
 			}
 			pos := positions.PositionFor(call.Pos(), false)
+			if r.graph != nil {
+				r.graph.use(node, len(r.Uses))
+			}
 			r.Uses = append(r.Uses, Use{Path: name, Line: pos.Line, Column: pos.Column, Language: "Go", Provider: pkg, API: sel.Sel.Name,
 				Algorithm: goAlgorithm(pkg, sel.Sel.Name, call.Args, providers),
 				Purpose:   goPurpose(path.Base(pkg), sel.Sel.Name), Consumer: consumer, Evidence: "import and direct call"})

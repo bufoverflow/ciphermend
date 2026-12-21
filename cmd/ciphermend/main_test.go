@@ -102,3 +102,19 @@ func TestReconcile(t *testing.T) {
 		t.Fatal(period, err, statErr)
 	}
 }
+
+func TestSignatureImpactPreview(t *testing.T) {
+	const root = "../../examples/signatures"
+	var out bytes.Buffer
+	if err := execute(t.Context(), []string{"scan", "-root", root, "-config", root + "/.github/ciphermend.yml", "-recipes", "../../docs/examples/signatures.json", "-format", "impact"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"## Compute & Storage Impact Diff", "7920", "10560", "Migration needs review", "pending validation"} {
+		if !strings.Contains(out.String(), marker) {
+			t.Errorf("missing %q from impact preview", marker)
+		}
+	}
+	if strings.Contains(out.String(), "verifyLegacyArtifact") || strings.Contains(out.String(), "Sign wall") {
+		t.Fatal("preview included source or an unmeasured result")
+	}
+}

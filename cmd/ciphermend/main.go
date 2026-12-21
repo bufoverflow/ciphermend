@@ -19,6 +19,7 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/config"
 	"github.com/bufoverflow/ciphermend/internal/controller"
 	"github.com/bufoverflow/ciphermend/internal/forge"
+	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
 	"github.com/bufoverflow/ciphermend/internal/repair"
@@ -77,6 +78,8 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 }
 
 type proposal struct {
+	Impact     impact.Report  `json:"impact"`
+	Reason     string         `json:"reason,omitempty"`
 	Key        string         `json:"key"`
 	Finding    string         `json:"finding"`
 	Related    []string       `json:"related,omitempty"`
@@ -94,14 +97,14 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	catalog := fs.String("catalog", "", "trusted OSV JSON array")
 	online := fs.Bool("osv", false, "query api.osv.dev for supported Go and npm crypto packages")
 	npmCatalog := fs.String("npm-catalog", "", "trusted JSON array of pinned npm release metadata")
-	format := fs.String("format", "json", "json or cbom (scan only)")
+	format := fs.String("format", "json", "json, impact (Markdown), or cbom (scan only)")
 	image := fs.String("image", standardImage, "preloaded digest-pinned Go image (validate only)")
 	jsImage := fs.String("js-image", "", "preloaded digest-pinned JavaScript and TypeScript image (validate only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	validate := fs.Name() == "validate"
-	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && (*format != "cbom" || validate) {
+	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && *format != "impact" && (*format != "cbom" || validate) {
 		return errors.New("invalid arguments, use -help")
 	}
 	c := config.Defaults()
@@ -167,6 +170,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	failed := false
 	for _, p := range candidates {
 		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned", Runtime: p.Runtime, TypeScript: p.TypeScript}
+		item.Impact = p.Impact
 		for _, f := range p.Related {
 			item.Related = append(item.Related, f.ID)
 		}
@@ -196,8 +200,15 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 				}
 			}
 			if err != nil || !p.Verified(job, result) {
+				result.Passed = false
 				failed = true
 				item.State = "blocked"
+			} else if reason := p.Hold(result); reason != "" {
+				item.State = "needs-review"
+				item.Reason = reason
+			} else if p.Signature != nil && p.Signature.RequireModel {
+				item.State = "needs-review"
+				item.Reason = "The required model proposal is only available in the controller."
 			} else {
 				item.State = "validated"
 			}
@@ -206,13 +217,21 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 		}
 		plans = append(plans, item)
 	}
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(struct {
-		Report inventory.Report `json:"inventory"`
-		Plans  []proposal       `json:"repairs"`
-	}{report, plans}); err != nil {
-		return err
+	if *format == "impact" {
+		for i, plan := range plans {
+			if _, err := fmt.Fprintf(out, "### %s · %s\n\n%s\n%s\n\n", plan.Key, plan.State, candidates[i].ImpactMarkdown(plan.Result), plan.Reason); err != nil {
+				return err
+			}
+		}
+	} else {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(struct {
+			Report inventory.Report `json:"inventory"`
+			Plans  []proposal       `json:"repairs"`
+		}{report, plans}); err != nil {
+			return err
+		}
 	}
 	if failed {
 		return errors.New("one or more repairs failed validation")
