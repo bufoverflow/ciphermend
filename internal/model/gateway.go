@@ -318,7 +318,7 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 	}
 	// Source-derived identifiers and expressions must never reach a hosted
 	// provider. Enforce the route before constructing a request or charging.
-	if prompt == sourceInstruction && !p.localMeter() {
+	if isSourceInstruction(prompt) && !p.localMeter() {
 		return reply, errProfile
 	}
 	payload, quote, err := p.request(opID, data, prompt)
@@ -396,7 +396,7 @@ func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote in
 		return Response{}, ErrPending
 	}
 	r := p.inspectRoute(headers, raw)
-	if prompt == sourceInstruction && fallbackNotice(headers.Values("X-Model-Fallback")) {
+	if isSourceInstruction(prompt) && fallbackNotice(headers.Values("X-Model-Fallback")) {
 		r.Outcome = "routed"
 	}
 	var receipt *TokenReceipt

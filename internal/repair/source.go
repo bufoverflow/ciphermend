@@ -9,7 +9,10 @@ import (
 	"github.com/grafana/sobek/parser"
 )
 
-const JSSourcePatch = "js-source-patch"
+const (
+	JSSourcePatch = "js-source-patch"
+	GoSourcePatch = "go-source-patch"
+)
 
 var (
 	returnPrefix = regexp.MustCompile("^return[ \\t]+$")
@@ -48,16 +51,25 @@ func sourceTarget(decls []js.Statement, factory, export string) js.Statement {
 	return target
 }
 
-func (p Candidate) SourcePatch() bool { return p.Goal != nil && p.Goal.Kind == JSSourcePatch }
+func (p Candidate) SourcePatch() bool {
+	return p.Goal != nil && (p.Goal.Kind == JSSourcePatch || p.Goal.Kind == GoSourcePatch)
+}
 
-// ModelMetadata is the only context sent for a generated repair. Reconstruct
-// the expression from checked identifiers, never from an arbitrary snippet.
+// ModelMetadata exposes only checked identifiers, contract fields and, for
+// JavaScript, a reconstructed expression. It excludes comments and file paths.
 func (p Candidate) ModelMetadata() map[string]string {
 	if p.Goal == nil {
 		return nil
 	}
 	meta := p.Goal.Metadata()
-	if p.SourcePatch() {
+	if p.Goal.Kind == GoSourcePatch {
+		s := p.tagSite
+		if s == nil || !p.Goal.valid() || *p.Goal != s.goal {
+			return nil
+		}
+		meta["hmac_alias"], meta["sha_alias"] = s.hmacAlias, s.shaAlias
+		meta["key_param"], meta["message_param"] = s.key, s.message
+	} else if p.SourcePatch() {
 		if p.site == nil || !p.Goal.valid() {
 			return nil
 		}
@@ -71,6 +83,9 @@ func (p Candidate) ModelMetadata() map[string]string {
 // module. The second result is a summary for the independent contract check,
 // never the source of the implementation.
 func (p Candidate) WithSource(body string) (Candidate, string, error) {
+	if p.Goal != nil && p.Goal.Kind == GoSourcePatch {
+		return p.withGoSource(body)
+	}
 	g, s := p.Goal, p.site
 	if !p.SourcePatch() || !g.valid() || s == nil || s.expression == "" || p.Private ||
 		p.Finding.Scope != "integration" || p.Finding.Path != g.Path || p.Runtime != "node" ||

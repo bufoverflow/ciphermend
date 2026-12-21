@@ -92,6 +92,9 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, target *r
 		if p.SourcePatch() {
 			proposed, program, err = p.WithSource(response.Note)
 			kind = "digest-patch"
+			if p.Goal.GoTag() {
+				kind = "go-raw-tag"
+			}
 		} else {
 			proposed, err = p.WithProgram(program)
 		}
@@ -123,7 +126,11 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, target *r
 			rec.ContractReview = "match"
 			*target = proposed
 			if p.SourcePatch() {
-				rec.Program = "JS-SHA256|" + repair.Hash(proposed.Files[p.Goal.Path])
+				prefix := "JS-SHA256|"
+				if p.Goal.GoTag() {
+					prefix = "GO-SHA256|"
+				}
+				rec.Program = prefix + repair.Hash(proposed.Files[p.Goal.Path])
 				rec.ModelState = "source_accepted"
 			} else {
 				rec.Program = program

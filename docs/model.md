@@ -35,8 +35,8 @@ the gateway to discard the answer while accounting for any verified charge.
 The controller checks the proposal against the original contract locally.
 
 The standard adapters receive no repository name, source, logs,
-recipe text, keys or previous completions. The optional local source mode
-described below adds the two bindings and a normalized expression. Model output cannot run tools, supply
+recipe text, keys or previous completions. Local JavaScript generation adds two bindings and a normalized expression.
+Local Go generation adds the two import aliases and parameter names. Model output cannot run tools, supply
 verification evidence or authorize publication.
 
 ## Register a profile
@@ -287,6 +287,7 @@ The following source-bound goals are available.
 | --- | --- | --- |
 | [JavaScript digest](examples/goals.json) | Digest only the requested byte view, optionally copying it | Exact output checks on empty, partial and non-ASCII inputs plus operation benchmarks |
 | [JavaScript source](examples/source-goals.json) | Write statements within one pinned digest function | Source data flow, independently generated regression, isolated tests, exact file digest and reference operation measurements |
+| [Go source](examples/go-source-goal.json) | Write the body of a pinned raw-tag function | Go AST and data flow, RFC 4231 checks, isolated validation, independent signed core evidence |
 | [Go authentication tag](examples/rawtag-goal.json) | Return the raw HMAC-SHA-256 bytes required by the pinned API | Published known answers and separate core verification |
 
 Keep these files outside the target checkout. An unrecognized source shape produces no automatic edit. The local CLI can preview deterministic proposals without contacting a provider.
@@ -314,3 +315,21 @@ The response uses the metered envelope above. Its `note` contains either `DEFER`
 The controller replaces only the original return statement, reparses the module and sends a separate, source-free comparison request about the resulting data flow. This checks contract fields only. The same model can handle both requests. The controller generates the regression independently in Go, checks baseline failure and candidate success in an isolated worker and binds both file digests to the validation result. Operation benchmarks use a synthetic reference workload for the recognized view or copy behavior. They do not time arbitrary model code. Invalid source, a declined review or validation failure cannot select a template or publish the rejected body.
 
 Protect the ledger and checkpoints as repository data. A validated body can be retained there for replay. Review status carries the proposed source digest, and the PR diff contains the edited source. Replays revalidate the cached body and still require fresh worker evidence.
+
+## Repository-specific Go source edits
+
+To enroll a private repository, install the [example operator goal](examples/go-source-goal.json) outside the checkout using the installation grant's `goals_file`. Bind the target to a reviewed SHA-256 file digest, path and exported function. Select `go-source-patch` and set `require_model` to true. Use the Go validation profile or `auto`. Match the operator and repository model profiles and set a monthly budget sufficient to reserve both requests. The local `scan` command reports the plan. Local `validate` exits unsuccessfully because the controller must obtain a model proposal.
+
+The controller requires the same local `metered` adapter and TLS protections as JavaScript source generation. The only accepted destination is an HTTPS endpoint on the literal address `127.0.0.1`. Isolate the meter, disable external access from the inference process, and protect the ledger and its backups. The ledger can contain accepted source bodies for replay. The model receives four checked identifiers and four fixed contract fields. The following example corresponds to [the fixture](../examples/interop/tag.go).
+
+```json
+{"task":"go-source-patch","algorithm":"hmac-sha256","encoding":"raw","input":"bytes","hmac_alias":"hmac","sha_alias":"sha256","key_param":"key","message_param":"message"}
+```
+
+No actual key material, messages, paths, comments or raw file contents enter either request. The first supported baseline is a standalone exported function taking two byte slices and returning a byte slice. It computes HMAC-SHA-256 using the standard library and returns hexadecimal text converted to bytes. The target must have exactly the three expected imports, no extra declarations, and no comments inside the editable body. The planner rejects unexpected bindings, hidden directives, unparseable siblings or package declarations that shadow the required names. It inspects at most 4,096 directory entries and 8 MiB of sibling Go files, with a 1 MiB limit per sibling.
+
+The model can return `DEFER` or author at most 12 statements in a body of up to 1,024 ASCII bytes. The [Go checker](../internal/sourcepatch/go.go) follows local aliases, requires exactly one approved constructor with the original key and a single write of the original message, and accepts only the complete unprefixed result. It rejects reassignment, mutation, truncation, unrelated calls, external side effects, loops, directives and extra code. A model failure leaves the proposal unfilled. The separate typed `go-raw-tag` mode remains available through its own goal.
+
+Ciphermend formats and rechecks the statements, replaces only the original body, removes the now-unused hex import itself and reparses the file. A second request checks the derived operation against the contract without receiving generated text. The isolated worker must demonstrate the failing baseline and passing candidate against independent RFC 4231 vectors and the repository suite. Measurements compare synthetic reference operations. The release plan covers the transition from 64 text bytes to 32 binary bytes. Check readers of stored tags before changing a producer.
+
+The model cannot satisfy core approvals. The draft requires independent signed evidence for the exact source revision, policy, job profile and proposed files. A stale approval or altered validation result cannot promote the PR. A replay rechecks the cached source and requires fresh worker evidence.

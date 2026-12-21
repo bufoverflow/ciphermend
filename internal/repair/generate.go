@@ -36,12 +36,22 @@ type Goal struct {
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]{0,79}$`)
-var invalidGoal = errors.New("invalid digest generation contract")
+var invalidGoal = errors.New("invalid generation contract")
+var goTagExport = regexp.MustCompile(`^[A-Z][a-zA-Z0-9_]{0,79}$`)
+var goTagPath = regexp.MustCompile(`^([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.go$`)
+
+// GoTag covers both the typed raw-tag operation and a model-authored Go body.
+func (g *Goal) GoTag() bool {
+	return g != nil && (g.Kind == "go-raw-tag" || g.Kind == GoSourcePatch)
+}
 
 func (g Goal) valid() bool {
 	_, err := hex.DecodeString(g.SHA)
-	if g.Kind == "go-raw-tag" {
-		return err == nil && len(g.SHA) == 64 && g.Algorithm == "hmac-sha256" && g.Encoding == "raw" && regexp.MustCompile(`^[A-Z][a-zA-Z0-9_]{0,79}$`).MatchString(g.Export) && regexp.MustCompile(`^([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.go$`).MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go") && len(g.Path) <= 512
+	if g.GoTag() {
+		return (g.Kind != GoSourcePatch || g.RequireModel) && err == nil && len(g.SHA) == 64 &&
+			g.Algorithm == "hmac-sha256" && g.Encoding == "raw" &&
+			goTagExport.MatchString(g.Export) && g.Export != tagRegression &&
+			len(g.Path) <= 512 && goTagPath.MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go")
 	}
 	if g.Kind == JSSourcePatch {
 		if !g.RequireModel {
@@ -56,7 +66,7 @@ func (g Goal) valid() bool {
 }
 
 func (g Goal) Metadata() map[string]string {
-	if g.Kind == "go-raw-tag" {
+	if g.GoTag() {
 		return map[string]string{"task": g.Kind, "algorithm": g.Algorithm, "encoding": g.Encoding, "input": "bytes"}
 	}
 	return map[string]string{"task": "digest-patch", "input": "uint8array", "algorithm": g.Algorithm, "encoding": g.Encoding}
@@ -212,7 +222,7 @@ func (p Candidate) WithProgram(program string) (Candidate, error) {
 		}
 		return p, nil
 	}
-	if g == nil || s == nil || !g.valid() || g.Kind == JSSourcePatch {
+	if g == nil || s == nil || !g.valid() || p.SourcePatch() {
 		return Candidate{}, invalidGoal
 	}
 	end := strings.ToUpper(g.Algorithm + "|" + g.Encoding)
@@ -267,6 +277,14 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 	defer dir.Close()
 	used := map[string]bool{}
 	for _, p := range existing {
+		if p.SourcePatch() {
+			used[p.Goal.Path] = true
+			if p.Goal.GoTag() {
+				used[tagTestPath(p.Goal.Path)] = true
+			} else {
+				used[p.TestPath] = true
+			}
+		}
 		for f := range p.Files {
 			used[f] = true
 		}
@@ -276,7 +294,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		if !g.valid() {
 			return nil, invalidGoal
 		}
-		if g.Kind == "go-raw-tag" {
+		if g.GoTag() {
 			if requiresBinding(r, g.Path) {
 				continue
 			}
@@ -286,9 +304,8 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			}
 			if candidate != nil {
 				candidate.limits = c.Validation.Limits
-				for path := range candidate.Files {
-					used[path] = true
-				}
+				// Source goals have no files yet. Reserve both paths anyway.
+				used[g.Path], used[tagTestPath(g.Path)] = true, true
 				existing = append(existing, *candidate)
 				r.Findings = append(r.Findings, candidate.Finding)
 			}

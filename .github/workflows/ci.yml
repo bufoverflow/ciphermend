@@ -29,10 +29,14 @@ jobs:
       - run: go run ./cmd/ciphermend scan -root examples/interop -recipes docs/examples/interop.json
       - run: go run ./cmd/ciphermend scan -root examples/javascript -recipes docs/examples/webcrypto.json -config examples/javascript/.github/ciphermend.yml
       - run: go run ./cmd/ciphermend scan -root examples/typescript -recipes docs/examples/typescript.json -config examples/typescript/.github/ciphermend.yml
+      - name: Validate model-authored Go with the offline worker
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
+          CIPHERMEND_TEST_DOCKER=1 go test -v -count=1 -run '^TestDockerGoSourcePatch$' ./internal/controller
       - name: Exercise the offline Docker worker
         if: github.event_name == 'workflow_dispatch'
         run: |
-          docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
           CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=10m ./internal/repair ./internal/worker
 
   javascript:

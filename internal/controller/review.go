@@ -379,7 +379,11 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			body += "\n\nIndependent typed contract review: `" + rec.ContractReview + "`."
 		}
 		if p.SourcePatch() {
-			body += "\n\nModel-authored JavaScript source SHA-256 `" + repair.Hash(p.Files[p.Goal.Path]) + "`. Only the pinned function was editable. Ciphermend generated the tests independently."
+			language, scope := "JavaScript", "Only the pinned function was editable."
+			if p.Goal.GoTag() {
+				language, scope = "Go", "The model could edit only the pinned function body. Ciphermend removed the unused hex import."
+			}
+			body += "\n\nModel-authored " + language + " source SHA-256 `" + repair.Hash(p.Files[p.Goal.Path]) + "`. " + scope + " Ciphermend generated the tests independently."
 		}
 		if rec.ModelState != "" {
 			body += "\n\nModel review status `" + rec.ModelState + "`."

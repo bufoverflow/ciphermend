@@ -20,11 +20,34 @@ import (
 
 const tagRegression = "TestCiphermendRawTag"
 
+func tagTestPath(src string) string {
+	return strings.TrimSuffix(src, ".go") + "_ciphermend_test.go"
+}
+
+// Inspect regular files without following symlinks or reading past the
+// source budget. The opened handle must still identify the inspected file.
+func boundedGoSource(root *os.Root, name string, limit int64) ([]byte, bool) {
+	fi, err := root.Lstat(name)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil, false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, fi.Size()+1))
+	return data, err == nil && int64(len(data)) == fi.Size()
+}
+
 // generateGoTag accepts only a pinned implementation of the existing
 // HMAC-SHA-256 API. No import resolution, package loading or Go tools run here.
 func generateGoTag(root *os.Root, g Goal, c config.Config, r *inventory.Report, used map[string]bool) (*Candidate, error) {
-	test := strings.TrimSuffix(g.Path, ".go") + "_ciphermend_test.go"
-	if g.Kind != "go-raw-tag" || !g.valid() || !validRecipePaths(Recipe{Path: g.Path, TestPath: test, Regression: tagRegression}) ||
+	test := tagTestPath(g.Path)
+	if !g.GoTag() || !g.valid() || !validRecipePaths(Recipe{Path: g.Path, TestPath: test, Regression: tagRegression}) ||
 		!c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || requiresBinding(r, g.Path) {
 		return nil, nil
 	}
@@ -36,31 +59,14 @@ func generateGoTag(root *os.Root, g Goal, c config.Config, r *inventory.Report, 
 	if _, err := root.Lstat(test); !errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	const max = 16384
-	fi, err := root.Lstat(g.Path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > max {
+	data, ok := boundedGoSource(root, g.Path, 16384)
+	if !ok || Hash(data) != g.SHA {
 		return nil, nil
 	}
-	f, err := root.Open(g.Path)
-	if err != nil {
-		return nil, nil
-	}
-	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
-		return nil, nil
-	}
-	data, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || len(data) > max || Hash(data) != g.SHA {
-		return nil, nil
-	}
-	patch, pkg := rawTagPatch(data, g.Export)
-	if patch == nil {
+	site := locateRawTag(data, g)
+	if site == nil || g.Kind == GoSourcePatch && !unshadowedTagPackage(root, g, site.pkg) {
 		r.Gaps = append(r.Gaps, "Raw tag contract has an unsupported source shape in "+g.Path)
 		return nil, nil
-	}
-	regression, err := format.Source([]byte(fmt.Sprintf(rawTagTest, pkg, tagRegression, g.Export)))
-	if err != nil {
-		return nil, invalidGoal
 	}
 	hints, err := impact.Scan(root.Name(), c.Includes)
 	if err != nil {
@@ -70,12 +76,22 @@ func generateGoTag(root *os.Root, g Goal, c config.Config, r *inventory.Report, 
 		Title:       "Return the raw HMAC-SHA-256 tag from " + g.Export,
 		Description: "Remove the hexadecimal output conversion while preserving the key, message and HMAC-SHA-256 operation.",
 		Evidence:    "Compare the raw tag to RFC 4231 sections 4.2 and 4.3, test cases 1 and 2 (https://www.rfc-editor.org/rfc/rfc4231#section-4.2)."}
-	return &Candidate{
-		Goal: &g, Finding: finding, Files: map[string][]byte{g.Path: patch, test: regression},
+	p := &Candidate{
+		Goal: &g, Finding: finding,
 		Regression: tagRegression, Impact: hints.Assess(0, 0, 0),
 		Compatibility: "The output changes from 64 ASCII hex bytes to 32 binary bytes. Update readers of persisted tags first and explicitly hex-encode for text-only callers.",
 		Recovery:      "Restore the earlier output contract and its consumers together. Keep the original stored representations until compatibility is verified.",
-	}, nil
+	}
+	if g.Kind == GoSourcePatch {
+		// No default replacement exists. Only a checked model body can fill it.
+		p.tagSite = site
+	} else {
+		p.Files, err = site.files(site.typed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
 }
 
 // Only the two fixed RFC 4231 vectors are used as expected values. The
@@ -189,13 +205,14 @@ func tagReturn(fn *ast.FuncDecl, imports map[string]string, names map[string]boo
 	return conv, sum
 }
 
-// Use AST spans to remove only the unused import and the wrapper. Leave all
-// other bytes untouched, including comments and the exact Sum expression.
-func rawTagPatch(src []byte, export string) ([]byte, string) {
+// Both modes require the same pinned baseline. Only the source mode owns
+// the entire body, so it also rejects comments inside the replacement span.
+func locateRawTag(src []byte, goal Goal) *goTagSite {
+	export := goal.Export
 	set := token.NewFileSet()
 	file, err := parser.ParseFile(set, "", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil || !token.IsExported(export) || file.Name.Name == "_" || !identifier.MatchString(file.Name.Name) || len(file.Imports) != 3 {
-		return nil, ""
+		return nil
 	}
 	imports := map[string]string{}
 	names := map[string]bool{"": true, "_": true, ".": true, "byte": true, "nil": true, export: true}
@@ -205,20 +222,20 @@ func rawTagPatch(src []byte, export string) ([]byte, string) {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
 			if d.Tok != token.IMPORT {
-				return nil, ""
+				return nil
 			}
 			for _, spec := range d.Specs {
 				imp := spec.(*ast.ImportSpec)
 				p := strings.Trim(imp.Path.Value, "\"")
 				if p != "crypto/hmac" && p != "crypto/sha256" && p != "encoding/hex" || imports[p] != "" {
-					return nil, ""
+					return nil
 				}
 				alias := path.Base(p)
 				if imp.Name != nil {
 					alias = imp.Name.Name
 				}
 				if names[alias] {
-					return nil, ""
+					return nil
 				}
 				imports[p], names[alias] = alias, true
 				if p == "encoding/hex" {
@@ -230,26 +247,29 @@ func rawTagPatch(src []byte, export string) ([]byte, string) {
 			}
 		case *ast.FuncDecl:
 			if fn != nil || d.Name.Name != export {
-				return nil, ""
+				return nil
 			}
 			fn = d
 		default:
-			return nil, ""
+			return nil
 		}
 	}
 	if fn == nil || drop == nil || drop.End() >= fn.Pos() {
-		return nil, ""
+		return nil
 	}
 	conv, sum := tagReturn(fn, imports, names)
 	if sum == nil {
-		return nil, ""
+		return nil
 	}
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
+			if goal.Kind == GoSourcePatch && comment.Pos() > fn.Body.Lbrace && comment.Pos() < fn.Body.Rbrace {
+				return nil
+			}
 			if strings.HasPrefix(comment.Text, "//go:") || strings.HasPrefix(comment.Text, "//line ") || strings.HasPrefix(comment.Text, "/*line ") ||
 				strings.HasPrefix(comment.Text, "// +build") || comment.Pos() >= drop.Pos() && comment.Pos() < drop.End() ||
 				comment.Pos() >= conv.Pos() && comment.Pos() < conv.End() && (comment.Pos() < sum.Pos() || comment.Pos() >= sum.End()) {
-				return nil, ""
+				return nil
 			}
 		}
 	}
@@ -261,9 +281,32 @@ func rawTagPatch(src []byte, export string) ([]byte, string) {
 	} else if end < len(src) && src[end] == ';' {
 		end++
 	}
-	out := bytes.Join([][]byte{src[:start], src[end:offset(conv.Pos())], src[offset(sum.Pos()):offset(sum.End())], src[offset(conv.End()):]}, nil)
-	if _, err := parser.ParseFile(token.NewFileSet(), "", out, parser.SkipObjectResolution); err != nil {
-		return nil, ""
+	site := &goTagSite{goal: goal, pkg: file.Name.Name}
+	if goal.Kind == GoSourcePatch {
+		site.hmacAlias, site.shaAlias = imports["crypto/hmac"], imports["crypto/sha256"]
+		params := fn.Type.Params.List
+		site.key = params[0].Names[0].Name
+		last := params[len(params)-1]
+		site.message = last.Names[len(last.Names)-1].Name
+		if !site.validBindings() {
+			return nil
+		}
+		site.prefix = string(src[:start]) + string(src[end:offset(fn.Body.Lbrace)+1])
+		site.suffix = string(src[offset(fn.Body.Rbrace):])
+	} else {
+		site.typed = bytes.Join([][]byte{src[:start], src[end:offset(conv.Pos())], src[offset(sum.Pos()):offset(sum.End())], src[offset(conv.End()):]}, nil)
 	}
-	return out, file.Name.Name
+	return site
+}
+
+func (s *goTagSite) files(patch []byte) (map[string][]byte, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), "", patch, parser.SkipObjectResolution)
+	if err != nil || file.Name.Name != s.pkg || len(file.Imports) != 2 {
+		return nil, invalidGoal
+	}
+	regression, err := format.Source([]byte(fmt.Sprintf(rawTagTest, s.pkg, tagRegression, s.goal.Export)))
+	if err != nil {
+		return nil, invalidGoal
+	}
+	return map[string][]byte{s.goal.Path: patch, tagTestPath(s.goal.Path): regression}, nil
 }

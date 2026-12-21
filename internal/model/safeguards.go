@@ -100,12 +100,18 @@ func reviewInput(raw []byte) (data []byte, prompt string, err error) {
 	if !unambiguous(raw) || json.Unmarshal(raw, &m) != nil {
 		return nil, "", errors.New("invalid model metadata")
 	}
-	if m["task"] == "js-source-patch" {
-		if !validSourceInput(m) {
+	switch m["task"] {
+	case "js-source-patch":
+		prompt = sourceInstruction
+	case "go-source-patch":
+		prompt = goSourceInstruction
+	}
+	if prompt != "" {
+		if !validSourceInput(prompt, m) {
 			return nil, "", errors.New("invalid source patch metadata")
 		}
 		data, err = json.Marshal(m)
-		return data, sourceInstruction, err
+		return data, prompt, err
 	}
 	if validContractInput(m) {
 		data, err = json.Marshal(m)
@@ -138,8 +144,8 @@ func (r Response) validDecision(prompt string, metadata, raw []byte) bool {
 		return false
 	}
 	switch prompt {
-	case sourceInstruction:
-		return validSourceDecision(r, metadata, raw)
+	case sourceInstruction, goSourceInstruction:
+		return validSourceDecision(r, prompt, metadata, raw)
 	case migrationInstruction:
 		return r.Note == ProposeDualVerify || r.Note == DeferMigration
 	case digestInstruction:

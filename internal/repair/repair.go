@@ -55,6 +55,7 @@ type Candidate struct {
 	sourceFilesDigest                   string
 	Goal                                *Goal
 	site                                *digestSite
+	tagSite                             *goTagSite
 	Signature                           *migration.Signature
 	Impact                              impact.Report
 	Finding                             inventory.Finding
@@ -342,8 +343,8 @@ func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Jo
 	}
 	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
 	j.Signature = p.Signature
-	j.TagBench = p.Goal != nil && p.Goal.Kind == "go-raw-tag"
-	if g := p.Goal; g != nil && g.Kind != "go-raw-tag" {
+	j.TagBench = p.Goal.GoTag()
+	if g := p.Goal; g != nil && !g.GoTag() {
 		j.DigestBench = &worker.DigestBenchmark{Algorithm: g.Algorithm, Encoding: g.Encoding, Copy: p.copyView}
 	}
 	j.Digest = Digest([]any{j, c, p.Finding, p.Related, j.Profile()})
@@ -357,10 +358,10 @@ func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
 		p.sourceFilesDigest != Digest(job.Files) || p.sourceFilesDigest != Digest(result.Files)) {
 		return false
 	}
-	if job.TagBench != (p.Goal != nil && p.Goal.Kind == "go-raw-tag") {
+	if job.TagBench != p.Goal.GoTag() {
 		return false
 	}
-	digest := p.Goal != nil && p.Goal.Kind != "go-raw-tag"
+	digest := p.Goal != nil && !p.Goal.GoTag()
 	if digest != (job.DigestBench != nil) || digest && (job.DigestBench.Algorithm != p.Goal.Algorithm || job.DigestBench.Encoding != p.Goal.Encoding || job.DigestBench.Copy != p.copyView) {
 		return false
 	}

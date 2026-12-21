@@ -32,6 +32,8 @@ Use `-format impact` on the validation command for measured timing and output wi
 
 For [repository-specific JavaScript source edits](docs/model.md#repository-specific-javascript-source-edits), an operator can instead select [`js-source-patch`](docs/examples/source-goals.json). The local model writes actual statements for one pinned Node.js function. Ciphermend checks the data flow, preserves surrounding code and generates its own regression tests. It blocks extra calls, file selection, test changes and fallback to a template. This mode requires a private repository, the controller and an explicit loopback meter.
 
+For [repository-specific Go source edits](docs/model.md#repository-specific-go-source-edits), use [`go-source-patch`](docs/examples/go-source-goal.json). The model writes a Go body with the approved import aliases and parameter names. The controller owns the unused import removal and regression test. The first supported case restores a raw HMAC-SHA-256 tag from an API returning hexadecimal text. The core-library PR stays in draft until independent signed checks cover the exact patch.
+
 ## Try TypeScript and TSX locally
 
 The [TSX sample](examples/typescript/badge.tsx) renders a digest badge. Its original code hashes the entire backing buffer when the caller passes a smaller view. The [repair](docs/examples/typescript.json) corrects that behavior and adds a typed regression test.
