@@ -28,7 +28,7 @@ the image needs network access. Test containers always run offline.
 
 ```sh
 export CIPHERMEND_JS_IMAGE="$(sh docs/examples/build-js.sh)"
-CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(JavaScript|NPMReview|TypeScript|TypeScriptReview)$' ./internal/worker ./internal/controller
+CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(JavaScript|SourcePatch|NPMReview|TypeScript|TypeScriptReview|TypeScriptSourcePatch)$' ./internal/worker ./internal/controller
 ```
 
 ## Configure a worker
@@ -157,6 +157,14 @@ and for JavaScript or npm repairs in projects with in-scope TypeScript.
 The same image and runtime policy apply. The supervisor bundles named tests
 for each target in a fresh temporary directory using the image's esbuild.
 It never writes bundles to the original checkout or includes them in a PR.
+
+Generated TypeScript and TSX digest repairs require both Node and Chromium.
+The worker runs the sibling `*.ciphermend.ts` regression first in each harness.
+It must explicitly return `false` on the baseline and `true` on the patch.
+An exception blocks validation. Both esbuild and the TypeScript compiler
+must resolve the test's import to the exact source file under review.
+The isolated Node digest benchmark uses the same Node version as the tests.
+Its reference timings exclude Web Crypto scheduling and JSX rendering.
 
 Each cold build checks the root TypeScript project with emit disabled and
 adds the typed repair and test modules to the compiler inputs. The controller

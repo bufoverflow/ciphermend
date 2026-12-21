@@ -128,6 +128,35 @@ func TestDockerTypeScript(t *testing.T) {
 	if os.Getenv("CIPHERMEND_TEST_DOCKER") != "1" || image == "" {
 		t.Skip("requires the pinned TypeScript worker")
 	}
+	t.Run("ThrowingBaseline", func(t *testing.T) {
+		src, j := typedDigestFixture(".ts")
+		j.Image = image
+		src["src/digest.ts"] = []byte("export async function digest(): Promise<string> { throw new Error('private') }")
+		r, err := validate(t.Context(), src, j, docker)
+		if err == nil || r.Passed || r.Files != nil || r.Summary != "baseline node test expectations unmet" {
+			t.Fatal("treated a thrown error as a digest mismatch", err, r.Summary)
+		}
+	})
+	t.Run("BundlerRedirection", func(t *testing.T) {
+		src, j := typedDigestFixture(".ts")
+		j.Image = image
+		// esbuild prefers a .tsx sibling over .ts for this import.
+		src["src/digest.tsx"] = src["src/digest.ts"]
+		r, err := validate(t.Context(), src, j, docker)
+		if err == nil || r.Passed || r.Files != nil || r.Summary != "baseline node test expectations unmet" {
+			t.Fatal("accepted alternate bundled source", err, r.Summary)
+		}
+	})
+	t.Run("CompilerRedirection", func(t *testing.T) {
+		src, j := typedDigestFixture(".tsx")
+		j.Image = image
+		// Runtime checks pass, but TypeScript binds the import to the other file.
+		src["src/digest.ts"] = src["src/digest.tsx"]
+		r, err := validate(t.Context(), src, j, docker)
+		if err == nil || r.Passed || r.Files != nil || !strings.Contains(r.Summary, "baseline TypeScript type check") {
+			t.Fatal("accepted alternate type binding", err, r.Summary)
+		}
+	})
 	t.Run("NodeModules", func(t *testing.T) {
 		src, j := tsFixture()
 		j.Image = image

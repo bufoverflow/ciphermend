@@ -101,18 +101,26 @@ func (j Job) validJS() bool {
 }
 
 type jsPlan struct {
-	Modules    []string `json:"modules"`
-	Path       string   `json:"path"`
-	Regression string   `json:"regression"`
-	Runtime    string   `json:"runtime"`
-	TypeScript bool     `json:"typescript,omitempty"`
-	script     string
+	Modules      []string `json:"modules"`
+	Path         string   `json:"path"`
+	Regression   string   `json:"regression"`
+	Runtime      string   `json:"runtime"`
+	TypeScript   bool     `json:"typescript,omitempty"`
+	DigestSource string   `json:"digestSource,omitempty"`
+	script       string
 }
 
 // npm ci is limited to an offline, integrity-pinned registry graph. Local
 // files, Git URLs, workspaces and repository npm configuration are unsupported.
 func javascriptPlan(s snapshot, j Job, version string) (jsPlan, error) {
 	plan := jsPlan{Modules: []string{}, Path: j.TestPath, Regression: j.Regression, TypeScript: j.TypeScript}
+	if j.DigestBench != nil && j.Runtime == "both" {
+		for file := range j.Files {
+			if file != j.TestPath {
+				plan.DigestSource = file
+			}
+		}
+	}
 	var pkg struct {
 		Scripts                                                               map[string]string
 		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
@@ -172,6 +180,15 @@ func javascriptPlan(s snapshot, j Job, version string) (jsPlan, error) {
 		return plan, errors.New("missing JavaScript test modules")
 	}
 	slices.Sort(plan.Modules)
+	// Check the independent oracle before loading unrelated test modules.
+	if plan.DigestSource != "" {
+		i := slices.Index(plan.Modules, j.TestPath)
+		if i < 0 {
+			return plan, errContract
+		}
+		copy(plan.Modules[1:i+1], plan.Modules[:i])
+		plan.Modules[0] = j.TestPath
+	}
 	return plan, nil
 }
 

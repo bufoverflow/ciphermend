@@ -24,6 +24,7 @@ const sourceProposal = "const rolling = makeDigest('sha384');\nrolling.update(in
 type sourceReplies struct {
 	body, verdict, factory, param string
 	copied, fallback, budget      bool
+	language, algorithm, output   string
 }
 
 // Use a real TLS endpoint and the controller ledger. The first request may
@@ -55,6 +56,12 @@ func installSourceModel(t *testing.T, s *Service, replies sourceReplies) *atomic
 			"factory": factory, "param": param,
 			"expression": factory + "('sha384').update(new Uint8Array(" + param + ".buffer)).digest('base64url')",
 		}
+		if replies.language != "" {
+			want = map[string]string{
+				"task": "ts-source-patch", "input": "uint8array", "algorithm": replies.algorithm, "encoding": "hex",
+				"language": replies.language, "param": replies.param, "output": replies.output,
+			}
+		}
 		switch calls.Add(1) {
 		case 1:
 			first.Store(wire.Operation)
@@ -62,11 +69,12 @@ func installSourceModel(t *testing.T, s *Service, replies sourceReplies) *atomic
 				w.Header().Set("X-Model-Fallback", "true")
 			}
 		case 2:
-			program := "VIEW|SHA384|BASE64URL"
+			program := "VIEW|"
 			if replies.copied {
-				program = "VIEW|COPY|SHA384|BASE64URL"
+				program += "COPY|"
 			}
-			want = map[string]string{"task": "verify-contract", "kind": "digest-patch", "algorithm": "sha384", "encoding": "base64url", "program": program}
+			program += strings.ToUpper(want["algorithm"] + "|" + want["encoding"])
+			want = map[string]string{"task": "verify-contract", "kind": "digest-patch", "algorithm": want["algorithm"], "encoding": want["encoding"], "program": program}
 			if wire.Operation == first.Load() || !strings.Contains(wire.Instruction, "CONTRACT_MATCH") {
 				t.Error("contract review reused generation request")
 			}

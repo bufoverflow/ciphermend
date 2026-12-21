@@ -382,6 +382,8 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			language, scope := "JavaScript", "Only the pinned function was editable."
 			if p.Goal.GoTag() {
 				language, scope = "Go", "The model could edit only the pinned function body. Ciphermend removed the unused hex import."
+			} else if p.Goal.TypeScriptSource() {
+				language, scope = p.Goal.TSLanguage(), "Only the Web Crypto statements were editable. Types, encoding and any JSX were preserved."
 			}
 			body += "\n\nModel-authored " + language + " source SHA-256 `" + repair.Hash(p.Files[p.Goal.Path]) + "`. " + scope + " Ciphermend generated the tests independently."
 		}

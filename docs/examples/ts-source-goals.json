@@ -1,0 +1,20 @@
+[
+  {
+    "kind": "ts-source-patch",
+    "path": "fingerprint.ts",
+    "original_sha256": "2e49a7bf9bfa711c2626e5148fe96eae2005253d75258ced47b2d04b65fba7d6",
+    "export": "fingerprint",
+    "algorithm": "sha384",
+    "encoding": "hex",
+    "require_model": true
+  },
+  {
+    "kind": "ts-source-patch",
+    "path": "badge.tsx",
+    "original_sha256": "6fc553b4137dd2d4d2a518bad6f18ab4624f43f62817cbd1d9ee6f2d72fb13b6",
+    "export": "digestBadge",
+    "algorithm": "sha256",
+    "encoding": "hex",
+    "require_model": true
+  }
+]

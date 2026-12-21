@@ -45,6 +45,20 @@ func (g *Goal) GoTag() bool {
 	return g != nil && (g.Kind == "go-raw-tag" || g.Kind == GoSourcePatch)
 }
 
+func (g *Goal) TypeScriptSource() bool {
+	return g != nil && g.Kind == TSSourcePatch
+}
+
+func (g *Goal) TSLanguage() string {
+	if !g.TypeScriptSource() {
+		return ""
+	}
+	if path.Ext(g.Path) == ".tsx" {
+		return "TSX"
+	}
+	return "TypeScript"
+}
+
 func (g Goal) valid() bool {
 	_, err := hex.DecodeString(g.SHA)
 	if g.GoTag() {
@@ -52,6 +66,12 @@ func (g Goal) valid() bool {
 			g.Algorithm == "hmac-sha256" && g.Encoding == "raw" &&
 			goTagExport.MatchString(g.Export) && g.Export != tagRegression &&
 			len(g.Path) <= 512 && goTagPath.MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go")
+	}
+	if g.TypeScriptSource() {
+		return g.RequireModel && err == nil && len(g.SHA) == 64 && len(g.Path) <= 512 &&
+			worker.ValidJSSourcePath(g.Path) && (path.Ext(g.Path) == ".ts" || path.Ext(g.Path) == ".tsx") &&
+			identifier.MatchString(g.Export) && (g.Algorithm == "sha256" || g.Algorithm == "sha384" || g.Algorithm == "sha512") &&
+			g.Encoding == "hex"
 	}
 	if g.Kind == JSSourcePatch {
 		if !g.RequireModel {
@@ -261,6 +281,46 @@ func toNumbers(data []byte) []int {
 	return values
 }
 
+// Inspect regular files without following symlinks or reading past the
+// source budget. The opened handle must still identify the inspected file.
+func boundedSource(root *os.Root, name string, limit int64) ([]byte, bool) {
+	fi, err := root.Lstat(name)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil, false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, fi.Size()+1))
+	return data, err == nil && int64(len(data)) == fi.Size()
+}
+
+// The generated test uses an extensionless import for compatibility with
+// strict tsc settings. Reject ambiguous candidates before sending metadata.
+func uniqueTSModule(dir *os.Root, name string) bool {
+	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+		info, err := dir.Lstat(parent)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	for _, ext := range []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".d.ts", ""} {
+		if stem+ext == name {
+			continue
+		}
+		if _, err := dir.Lstat(stem + ext); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // Generate derives an edit from a typed goal, then relies on the isolated
 // worker to disprove the baseline and verify the candidate before publication.
 func Generate(root string, c config.Config, r *inventory.Report, existing []Candidate, goals []Goal) ([]Candidate, error) {
@@ -312,22 +372,33 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			continue
 		}
 		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
-		if requiresBinding(r, g.Path) || c.Validation.JavaScript != "node" || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
+		if g.TypeScriptSource() {
+			test = tsTestPath(g.Path)
+		} else if c.Validation.JavaScript != "node" {
+			continue
+		}
+		if requiresBinding(r, g.Path) || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
 			continue
 		}
 		if _, err := dir.Lstat(test); !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		info, err := dir.Lstat(g.Path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 {
+		data, ok := boundedSource(dir, g.Path, 16384)
+		if !ok || Hash(data) != g.SHA {
 			continue
 		}
-		data, err := dir.ReadFile(g.Path)
-		if err != nil || Hash(data) != g.SHA {
-			continue
+		var site *digestSite
+		var ts *tsSite
+		if g.TypeScriptSource() {
+			if !uniqueTSModule(dir, g.Path) {
+				r.Gaps = append(r.Gaps, "Ambiguous TypeScript module path in "+g.Path)
+				continue
+			}
+			ts = locateTS(data, g)
+		} else {
+			site = locateDigest(data, g)
 		}
-		site := locateDigest(data, g)
-		if site == nil {
+		if ts == nil && site == nil {
 			r.Gaps = append(r.Gaps, "Digest contract has an unsupported source shape in "+g.Path)
 			continue
 		}
@@ -344,7 +415,9 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
 		p := Candidate{limits: c.Validation.Limits, Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
 			Compatibility: "Whole-buffer digests remain stable. Recompute cached digests of partial views.", Recovery: "Restore the earlier reader and affected cache entries together."}
-		if g.Kind != JSSourcePatch {
+		if ts != nil {
+			p.tsSite, p.TypeScript, p.Runtime = ts, true, "both"
+		} else if g.Kind != JSSourcePatch {
 			p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))
 			if err != nil {
 				return nil, err

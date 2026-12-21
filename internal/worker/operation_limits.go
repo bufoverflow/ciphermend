@@ -34,7 +34,7 @@ func (r Result) OperationHold(maxLatencyUS, maxCPUUS int64, require bool) string
 	switch {
 	case r.DigestCosts != nil:
 		m := r.DigestCosts
-		if r.Signature != nil || r.TagCosts != nil || !m.matches(&m.DigestBenchmark, r.Toolchain) {
+		if r.Signature != nil || r.TagCosts != nil || !m.matches(&m.DigestBenchmark, r.digestToolchain()) {
 			return operationEvidenceHold
 		}
 		for _, c := range m.Cases {

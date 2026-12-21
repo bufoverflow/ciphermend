@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,6 +25,41 @@ type DigestBenchmark struct {
 func (b *DigestBenchmark) valid() bool {
 	return b != nil && (b.Algorithm == "sha256" || b.Algorithm == "sha384" || b.Algorithm == "sha512") &&
 		(b.Encoding == "hex" || b.Encoding == "base64" || b.Encoding == "base64url")
+}
+
+// A JavaScript digest can live in a typed project. Choose the required
+// runtimes from the actual files, never from the project-wide compiler flag.
+func (j Job) validDigestJob() bool {
+	if !j.DigestBench.valid() || j.Module != "" || j.Signature != nil || j.Regression != "TestDigestContract" ||
+		len(j.Files) != 2 || j.Files[j.TestPath] == nil {
+		return false
+	}
+	for name := range j.Files {
+		if name == j.TestPath {
+			continue
+		}
+		if !IsTypeScript(name) && !IsTypeScript(j.TestPath) {
+			return j.Runtime == "node"
+		}
+		ext := path.Ext(name)
+		return (ext == ".ts" || ext == ".tsx") && j.Runtime == "both" && j.TypeScript &&
+			j.DigestBench.Encoding == "hex" && j.TestPath == strings.TrimSuffix(name, ext)+".ciphermend.ts"
+	}
+	return false
+}
+
+// The synthetic benchmark runs in a separate Node-only container. Bind its
+// exact Node version to both runtime checks without accepting partial evidence.
+func (r Result) digestToolchain() string {
+	if r.Runtime != "both" {
+		return r.Toolchain
+	}
+	if !validJSToolchain("both", r.Toolchain) || !slices.Equal(r.Runtimes, jsRuntimes("both")) ||
+		!tsCompiler.MatchString(r.Compiler) {
+		return ""
+	}
+	node, _, _ := strings.Cut(r.Toolchain, "+")
+	return node
 }
 
 type DigestCosts struct {

@@ -267,6 +267,7 @@ func TestSARIFScanOnly(t *testing.T) {
 func TestSourcePatchCLIRequiresController(t *testing.T) {
 	for _, tc := range []struct{ fixture, goal, binding string }{
 		{"generation", "source-goals", "makeDigest"},
+		{"typescript", "ts-source-goals", "input.buffer"},
 		{"interop", "go-source-goal", "hmac_alias"},
 	} {
 		root := "../../examples/" + tc.fixture

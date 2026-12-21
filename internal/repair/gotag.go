@@ -8,7 +8,6 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"path"
 	"strings"
@@ -22,25 +21,6 @@ const tagRegression = "TestCiphermendRawTag"
 
 func tagTestPath(src string) string {
 	return strings.TrimSuffix(src, ".go") + "_ciphermend_test.go"
-}
-
-// Inspect regular files without following symlinks or reading past the
-// source budget. The opened handle must still identify the inspected file.
-func boundedGoSource(root *os.Root, name string, limit int64) ([]byte, bool) {
-	fi, err := root.Lstat(name)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
-		return nil, false
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
-		return nil, false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, fi.Size()+1))
-	return data, err == nil && int64(len(data)) == fi.Size()
 }
 
 // generateGoTag accepts only a pinned implementation of the existing
@@ -59,7 +39,7 @@ func generateGoTag(root *os.Root, g Goal, c config.Config, r *inventory.Report, 
 	if _, err := root.Lstat(test); !errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	data, ok := boundedGoSource(root, g.Path, 16384)
+	data, ok := boundedSource(root, g.Path, 16384)
 	if !ok || Hash(data) != g.SHA {
 		return nil, nil
 	}

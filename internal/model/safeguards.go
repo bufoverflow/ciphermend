@@ -103,6 +103,8 @@ func reviewInput(raw []byte) (data []byte, prompt string, err error) {
 	switch m["task"] {
 	case "js-source-patch":
 		prompt = sourceInstruction
+	case "ts-source-patch":
+		prompt = tsSourceInstruction
 	case "go-source-patch":
 		prompt = goSourceInstruction
 	}
@@ -143,9 +145,10 @@ func (r Response) validDecision(prompt string, metadata, raw []byte) bool {
 	if r.Investigation {
 		return false
 	}
-	switch prompt {
-	case sourceInstruction, goSourceInstruction:
+	if isSourceInstruction(prompt) {
 		return validSourceDecision(r, prompt, metadata, raw)
+	}
+	switch prompt {
 	case migrationInstruction:
 		return r.Note == ProposeDualVerify || r.Note == DeferMigration
 	case digestInstruction:

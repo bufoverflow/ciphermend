@@ -36,7 +36,7 @@ The controller checks the proposal against the original contract locally.
 
 The standard adapters receive no repository name, source, logs,
 recipe text, keys or previous completions. Local JavaScript generation adds two bindings and a normalized expression.
-Local Go generation adds the two import aliases and parameter names. Model output cannot run tools, supply
+Local Go generation adds the two import aliases and parameter names. TypeScript adds the file language and input and output identifiers. Model output cannot run tools, supply
 verification evidence or authorize publication.
 
 ## Register a profile
@@ -287,6 +287,7 @@ The following source-bound goals are available.
 | --- | --- | --- |
 | [JavaScript digest](examples/goals.json) | Digest only the requested byte view, optionally copying it | Exact output checks on empty, partial and non-ASCII inputs plus operation benchmarks |
 | [JavaScript source](examples/source-goals.json) | Write statements within one pinned digest function | Source data flow, independently generated regression, isolated tests, exact file digest and reference operation measurements |
+| [TypeScript and TSX source](examples/ts-source-goals.json) | Write the Web Crypto digest statements for a pinned byte-view function | Type checking, import resolution, generated digest assertions in Node.js and Chromium, matched source and test hashes |
 | [Go source](examples/go-source-goal.json) | Write the body of a pinned raw-tag function | Go AST and data flow, RFC 4231 checks, isolated validation, independent signed core evidence |
 | [Go authentication tag](examples/rawtag-goal.json) | Return the raw HMAC-SHA-256 bytes required by the pinned API | Published known answers and separate core verification |
 
@@ -333,3 +334,29 @@ The model can return `DEFER` or author at most 12 statements in a body of up to 
 Ciphermend formats and rechecks the statements, replaces only the original body, removes the now-unused hex import itself and reparses the file. A second request checks the derived operation against the contract without receiving generated text. The isolated worker must demonstrate the failing baseline and passing candidate against independent RFC 4231 vectors and the repository suite. Measurements compare synthetic reference operations. The release plan covers the transition from 64 text bytes to 32 binary bytes. Check readers of stored tags before changing a producer.
 
 The model cannot satisfy core approvals. The draft requires independent signed evidence for the exact source revision, policy, job profile and proposed files. A stale approval or altered validation result cannot promote the PR. A replay rechecks the cached source and requires fresh worker evidence.
+
+## Repository-specific TypeScript and TSX source edits
+
+A typed array can be a view into a larger buffer. Passing its `.buffer` to Web Crypto includes unrelated bytes. The `ts-source-patch` goal authorizes a model to correct this one operation in a reviewed module. It preserves SHA-256, SHA-384 or SHA-512 and hexadecimal output. Existing cached digests for partial views may need to be recomputed.
+
+Preview the [two example goals](examples/ts-source-goals.json) locally.
+
+```sh
+go run ./cmd/ciphermend scan -root examples/typescript \
+  -config examples/typescript/.github/ciphermend.yml \
+  -goals docs/examples/ts-source-goals.json
+```
+
+Both targets should appear as `needs-review`. For generation, configure a private repository with the controller, a funded model profile and the same loopback-only HTTPS metered adapter required for JavaScript. Use the `auto` or JavaScript validation profile with the [pinned compiler and runtimes](../internal/worker/README.md). Store the operator's `goals_file` outside the checkout. Pin each target's path, original SHA-256, export name and output contract. Set `require_model` to true. Enroll each path once. A recipe already claiming the same path takes precedence.
+
+The first supported shapes are [an exported async hex function](../examples/typescript/fingerprint.ts) and [a typed JSX digest badge](../examples/typescript/badge.tsx) using the local `render` factory. The module must match a reviewed shape before type erasure. The signature takes a `Uint8Array<ArrayBuffer>`. The digest binds a result using `await globalThis.crypto.subtle.digest` on the input's backing buffer. The encoder and any JSX must match the supported form. Arbitrary React components, declaration files, tests, and ambiguous imports are outside this scope.
+
+The model receives only seven fields. For the TSX example it receives the following metadata.
+
+```json
+{"task":"ts-source-patch","language":"tsx","input":"uint8array","param":"bytes","output":"hash","algorithm":"sha256","encoding":"hex"}
+```
+
+A reply may defer or supply at most 12 immutable declarations within 1,024 ASCII bytes. The [source checker](../internal/sourcepatch/ts.go) follows the original view through local names and at most one copy. It requires a single awaited digest with the authorized algorithm and output name. New imports, property access on the input, unrelated calls, assertions, directives, types and JSX are rejected. Only the digest declaration is replaced. Ciphermend reparses the result and requests a separate comparison of the derived operation to the contract. The comparison may use the same model. Invalid or deferred responses have no recipe fallback.
+
+Ciphermend computes expected digests in Go for empty, partial and non-ASCII byte views. It creates a sibling `*.ciphermend.ts` regression and checks its import against both the compiler and the bundler. The baseline must return an explicit mismatch and the candidate must pass in both Node.js and Chromium, with type checks and the repository tests. Exceptions cannot demonstrate a baseline mismatch. The PR carries the source hash and the digest of both files. The timing table measures a synthetic Node.js reference operation. Measure browser Web Crypto latency separately before relying on performance estimates. Replay can reuse approved statements but requires fresh validation.

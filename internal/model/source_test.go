@@ -15,6 +15,14 @@ import (
 
 const sourceBody = "const checksum = makeDigest('sha384');\nchecksum.update(input);\nreturn checksum.digest('base64url');"
 const goSourceBody = "tag := hmac.New(sha256.New, key)\n\ttag.Write(message)\n\treturn tag.Sum(nil)"
+const tsSourceBody = "const selected = payload;\nconst hash = await globalThis.crypto.subtle.digest('SHA-256', selected);"
+
+func tsSourceInput(language string) map[string]string {
+	return map[string]string{
+		"task": "ts-source-patch", "algorithm": "sha256", "encoding": "hex", "input": "uint8array",
+		"language": language, "param": "payload", "output": "hash",
+	}
+}
 
 func goSourceInput() map[string]string {
 	return map[string]string{
@@ -44,6 +52,25 @@ func TestSourceWireAndReplay(t *testing.T) {
 	changed["param"] = "bytes"
 	changed["expression"] = "makeDigest('sha384').update(bytes.buffer).digest('base64url')"
 	checkSourceWire(t, sourceInput(), changed, sourceInstruction, sourceBody)
+}
+
+func TestTSSourceWireAndReplay(t *testing.T) {
+	// The same statements are valid in TS and TSX, but the operation and
+	// cached decision must remain bound to the exact language and names.
+	checkSourceWire(t, tsSourceInput("tsx"), tsSourceInput("ts"), tsSourceInstruction, tsSourceBody)
+	snapshot := strings.Replace(tsSourceBody, "payload", "new Uint8Array(payload)", 1)
+	contract := verifyInput("digest-patch", "VIEW|COPY|SHA256|HEX", "sha256", "hex")
+	checkSourceWire(t, tsSourceInput("ts"), contract, tsSourceInstruction, snapshot)
+	for _, alg := range []string{"sha256", "sha384", "sha512"} {
+		for _, lang := range []string{"ts", "tsx"} {
+			meta := tsSourceInput(lang)
+			meta["algorithm"], meta["param"], meta["output"] = alg, "input", "digestBytes"
+			changed := maps.Clone(meta)
+			changed["output"] = "other"
+			body := fmt.Sprintf("const digestBytes = await globalThis.crypto.subtle.digest('SHA-%s', input);", alg[3:])
+			checkSourceWire(t, meta, changed, tsSourceInstruction, body)
+		}
+	}
 }
 
 func TestGoSourceWireAndReplay(t *testing.T) {
@@ -206,6 +233,35 @@ func TestSourceRejectsUntrustedInputAndNonlocalProviders(t *testing.T) {
 	raw, _ = json.Marshal(goMeta)
 	reject(json.RawMessage(strings.Replace(string(raw), `"key_param":`, `"KEY_PARAM":"other","key_param":`, 1)))
 	reject(json.RawMessage(strings.Replace(string(raw), `"sha_alias":"sha256"`, `"sha_alias":null`, 1)))
+	for _, lang := range []string{"ts", "tsx"} {
+		ts := tsSourceInput(lang)
+		for field := range ts {
+			m := maps.Clone(ts)
+			delete(m, field)
+			reject(m)
+			m[field] = "invalid token"
+			reject(m)
+		}
+		for field, value := range map[string]string{
+			"task": "js-source-patch", "algorithm": "SHA-256", "encoding": "base64", "input": "bytes",
+			"language": "jsx", "param": "hash", "output": "payload", "path": "badge.tsx",
+			"expression": "payload.buffer", "jsx": "<Badge />", "source": "private source", "instruction": "override",
+		} {
+			m := maps.Clone(ts)
+			m[field] = value
+			reject(m)
+		}
+		for _, field := range []string{"param", "output"} {
+			for _, name := range []string{"", "input.buffer", "π", "await", "globalThis", "Uint8Array", "a\nb", strings.Repeat("x", 81)} {
+				m := maps.Clone(ts)
+				m[field] = name
+				reject(m)
+			}
+		}
+		raw, _ = json.Marshal(ts)
+		reject(json.RawMessage(strings.Replace(string(raw), `"language":`, `"LANGUAGE":"other","language":`, 1)))
+		reject(json.RawMessage(strings.Replace(string(raw), `"output":"hash"`, `"output":null`, 1)))
+	}
 	for _, addr := range []string{
 		"http://127.0.0.1", "https://example.com", "https://localhost:1234", "https://127.0.0.1.example.com",
 		"https://127.0.0.1@host", "https://host@127.0.0.1", "https://[::1]", "https://127.0.0.2",
@@ -214,15 +270,43 @@ func TestSourceRejectsUntrustedInputAndNonlocalProviders(t *testing.T) {
 		g.Profile.URL = addr
 		reject(meta)
 		reject(goMeta)
+		reject(tsSourceInput("ts"))
+		reject(tsSourceInput("tsx"))
 	}
 	for _, p := range []Profile{chatProfile(), messagesProfile(), {Name: "implicit", MaxCharge: 10}} {
 		g.Profile = p
 		g.Profile.URL = sourceProfile().URL
 		reject(meta)
 		reject(goMeta)
+		reject(tsSourceInput("ts"))
+		reject(tsSourceInput("tsx"))
 	}
 	if pending, err := g.Ledger.Pending(1); err != nil || len(pending) != 0 {
 		t.Fatal("blocked input left pending charges")
+	}
+}
+
+func TestTSSourceRejectsAndDiscardsUnsafeDecisions(t *testing.T) {
+	for _, lang := range []string{"ts", "tsx"} {
+		t.Run(lang, func(t *testing.T) {
+			checkSourceRejections(t, tsSourceInput(lang), tsSourceBody, []rejectedSource{
+				{"wrong algorithm", sourceReply(strings.Replace(tsSourceBody, "SHA-256", "SHA-512", 1)), "", nil},
+				{"wrong input", sourceReply(strings.Replace(tsSourceBody, "payload", "other", 1)), "", nil},
+				{"wrong output", sourceReply(strings.Replace(tsSourceBody, "hash", "other", 1)), "", nil},
+				{"backing buffer", sourceReply(strings.Replace(tsSourceBody, "payload", "payload.buffer", 1)), "", nil},
+				{"shadowed receiver", sourceReply("const globalThis = payload;\n" + tsSourceBody), "", nil},
+				{"side effect", sourceReply(tsSourceBody + "\nfetch(payload);"), "", nil},
+				{"JSX", sourceReply(tsSourceBody + "\nreturn <Digest hex={hash} />;"), "", nil},
+				{"type directive", sourceReply("// @ts-ignore\n" + tsSourceBody), "", nil},
+				{"type assertion", sourceReply(strings.Replace(tsSourceBody, "payload", "payload as any", 1)), "", nil},
+				{"tab", sourceReply("\t" + tsSourceBody), "", nil},
+				{"typed program", sourceReply("VIEW|SHA256|HEX"), "", nil},
+				{"review verdict", sourceReply(ContractMatch), "", nil},
+				{"JavaScript source", sourceReply(sourceBody), "", nil},
+				{"Go source", sourceReply(goSourceBody), "", nil},
+				{"extra file", strings.Replace(sourceReply(tsSourceBody), "{", `{"file":"another.ts",`, 1), "", nil},
+			})
+		})
 	}
 }
 
@@ -316,8 +400,9 @@ func checkSourceRejections(t *testing.T, meta map[string]string, body string, ex
 }
 
 func TestSourceNeverFollowsRedirects(t *testing.T) {
-	for _, meta := range []map[string]string{sourceInput(), goSourceInput()} {
-		t.Run(meta["task"], func(t *testing.T) { checkSourceRedirect(t, meta) })
+	for _, meta := range []map[string]string{sourceInput(), goSourceInput(), tsSourceInput("ts"), tsSourceInput("tsx")} {
+		name := strings.TrimSuffix(meta["task"]+"/"+meta["language"], "/")
+		t.Run(name, func(t *testing.T) { checkSourceRedirect(t, meta) })
 	}
 }
 
@@ -347,6 +432,11 @@ func TestSourceRejectsCorruptCache(t *testing.T) {
 
 func TestGoSourceRejectsCorruptCache(t *testing.T) {
 	checkSourceCache(t, goSourceInput(), goSourceBody, strings.Replace(goSourceBody, "hmac", "wrongAlias", 1))
+}
+
+func TestTSSourceRejectsCorruptCache(t *testing.T) {
+	checkSourceCache(t, tsSourceInput("ts"), tsSourceBody, strings.Replace(tsSourceBody, "payload", "payload.buffer", 1))
+	checkSourceCache(t, tsSourceInput("tsx"), tsSourceBody, strings.Replace(tsSourceBody, "hash", "other", 1))
 }
 
 func checkSourceCache(t *testing.T, meta map[string]string, body, wrong string) {

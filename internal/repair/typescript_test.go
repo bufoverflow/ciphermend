@@ -38,8 +38,12 @@ func TestTypeScriptRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := inventory.Scan(t.Context(), root, inventory.Options{Include: cfg.Includes})
-	if err != nil || report.Coverage.TypeScript < 2 || len(report.Uses) != 1 ||
-		report.Uses[0].Path != recipe.Path || report.Uses[0].Algorithm != "SHA-256" {
+	algorithms := make(map[string]string)
+	for _, use := range report.Uses {
+		algorithms[use.Path] = use.Algorithm
+	}
+	if err != nil || report.Coverage.TypeScript < 3 || len(report.Uses) != 2 ||
+		algorithms[recipe.Path] != "SHA-256" || algorithms["fingerprint.ts"] != "SHA-384" {
 		t.Fatalf("unexpected TSX inventory %+v (%v)", report, err)
 	}
 	plans, err := repair.Plan(root, cfg, &report, []repair.Recipe{recipe})

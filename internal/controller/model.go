@@ -129,6 +129,11 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, target *r
 				prefix := "JS-SHA256|"
 				if p.Goal.GoTag() {
 					prefix = "GO-SHA256|"
+				} else if p.Goal.TypeScriptSource() {
+					prefix = "TS-SHA256|"
+					if p.Goal.TSLanguage() == "TSX" {
+						prefix = "TSX-SHA256|"
+					}
 				}
 				rec.Program = prefix + repair.Hash(proposed.Files[p.Goal.Path])
 				rec.ModelState = "source_accepted"

@@ -98,7 +98,7 @@ func (j Job) valid() bool {
 		(j.Runtime != "" || j.Module != "" || j.Signature != nil || j.DigestBench != nil || len(j.Files) != 2) {
 		return false
 	}
-	if j.DigestBench != nil && (!j.DigestBench.valid() || j.Runtime != "node" || j.Module != "" || j.Signature != nil || j.Regression != "TestDigestContract") {
+	if j.DigestBench != nil && !j.validDigestJob() {
 		return false
 	}
 	if j.Signature != nil && (!j.Signature.Valid() || j.Runtime != "node" || j.Module != "" || j.Regression != migration.TestName) {
@@ -157,7 +157,7 @@ func CheckResult(j Job, r Result) error {
 		}
 	}
 	if !r.TagCosts.matches(j.TagBench) || j.TagBench && r.TagCosts.Toolchain != r.Toolchain ||
-		!r.Signature.matches(j.Signature, r.Toolchain) || !r.DigestCosts.matches(j.DigestBench, r.Toolchain) {
+		!r.Signature.matches(j.Signature, r.Toolchain) || !r.DigestCosts.matches(j.DigestBench, r.digestToolchain()) {
 		return errMeasurement
 	}
 	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {

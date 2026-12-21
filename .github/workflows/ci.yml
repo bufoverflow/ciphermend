@@ -63,7 +63,7 @@ jobs:
           export CIPHERMEND_DOCKER_HOST="$DOCKER_HOST"
           image=$(sh docs/examples/build-js.sh)
           export CIPHERMEND_TEST_DOCKER=1 CIPHERMEND_JS_IMAGE="$image"
-          go test -p 1 -count=1 -v -run '^TestDocker(JavaScript|SourcePatch|NPMReview|TypeScript|TypeScriptReview|SignatureReview)$' ./internal/worker ./internal/controller
+          go test -p 1 -count=1 -v -run '^TestDocker(JavaScript|SourcePatch|NPMReview|TypeScript|TypeScriptReview|TypeScriptSourcePatch|SignatureReview)$' ./internal/worker ./internal/controller
           go run ./cmd/ciphermend validate -root examples/javascript -config examples/javascript/.github/ciphermend.yml -recipes docs/examples/webcrypto.json -js-image "$image" |
             jq -e '.repairs | length == 1 and .[0].state == "validated" and .[0].validation.runtimes == ["node","browser"]'
           go run ./cmd/ciphermend validate -root examples/typescript -config examples/typescript/.github/ciphermend.yml -recipes docs/examples/typescript.json -js-image "$image" |

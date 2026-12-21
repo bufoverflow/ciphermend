@@ -31,9 +31,11 @@ var tsMeasureScript = jsMeasureStart + "\ncompiler=$(node --input-type=commonjs 
 // module, even when the project's tsconfig excludes its tests directory.
 func measureTypeScript(ctx context.Context, j Job, plan jsPlan, run executor, r *Result, before, after []byte) error {
 	checks := struct {
-		Node  bool     `json:"node"`
-		Files []string `json:"files"`
-	}{j.Runtime != "browser", []string{}}
+		Node         bool     `json:"node"`
+		Files        []string `json:"files"`
+		DigestSource string   `json:"digestSource,omitempty"`
+		TestPath     string   `json:"testPath,omitempty"`
+	}{Node: j.Runtime != "browser", Files: []string{}, DigestSource: plan.DigestSource, TestPath: j.TestPath}
 	for _, name := range plan.Modules {
 		if IsTypeScript(name) {
 			checks.Files = append(checks.Files, name)

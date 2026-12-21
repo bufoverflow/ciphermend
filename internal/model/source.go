@@ -13,8 +13,10 @@ const sourceInstruction = "Repair the JavaScript function body so it hashes only
 
 const goSourceInstruction = "Write only the Go function body that returns a raw HMAC-SHA-256 tag. Use the provided import aliases and parameter names. Choose your own local variables. Use the standard library HMAC constructor, write the message once, and return the complete raw result with no prefix or encoding. No function declaration, braces, imports, comments or markdown. If uncertain, return DEFER."
 
+const tsSourceInstruction = "Write only TypeScript const statements that hash the selected Uint8Array bytes using await globalThis.crypto.subtle.digest. Use the supplied parameter directly or bind it to a local const. Keep the requested SHA algorithm. Never use .buffer. End with a const declaration assigning the awaited digest to the supplied output name. Use semicolons. No type annotations, imports, encoding, return, JSX, comments or markdown. If uncertain, return DEFER."
+
 func isSourceInstruction(prompt string) bool {
-	return prompt == sourceInstruction || prompt == goSourceInstruction
+	return prompt == sourceInstruction || prompt == goSourceInstruction || prompt == tsSourceInstruction
 }
 
 // Profile.Validate checks the TLS scheme, userinfo, query and fragment.
@@ -31,9 +33,14 @@ func (p Profile) localMeter() bool {
 	return err == nil && port > 0 && u.Host == "127.0.0.1:"+strconv.FormatUint(port, 10)
 }
 
-// Bind each prompt to its exact language and context. Go needs only the
-// checked import aliases and parameter names. No file content is forwarded.
+// Bind each prompt to its exact language and context. TypeScript needs only
+// the input and output identifiers. No file content or JSX is forwarded.
 func validSourceInput(prompt string, m map[string]string) bool {
+	if prompt == tsSourceInstruction {
+		return len(m) == 7 && m["task"] == "ts-source-patch" && m["input"] == "uint8array" &&
+			(m["language"] == "ts" || m["language"] == "tsx") &&
+			m["encoding"] == "hex" && digestContract(m) && sourcepatch.ValidTSBindings(m["param"], m["output"])
+	}
 	if prompt == goSourceInstruction {
 		return len(m) == 8 && m["task"] == "go-source-patch" && m["input"] == "bytes" &&
 			m["algorithm"] == "hmac-sha256" && m["encoding"] == "raw" &&
@@ -77,6 +84,10 @@ func validSourceDecision(r Response, prompt string, data, raw []byte) bool {
 	}
 	if strings.Contains(r.Note, "\t") {
 		return false
+	}
+	if prompt == tsSourceInstruction {
+		_, err := sourcepatch.CheckTS(r.Note, m["param"], m["output"], m["algorithm"])
+		return err == nil
 	}
 	_, err := sourcepatch.Check(r.Note, m["factory"], m["param"], m["algorithm"], m["encoding"])
 	return err == nil

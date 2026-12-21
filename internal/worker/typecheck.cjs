@@ -39,6 +39,17 @@ function check() {
   if (ts.getPreEmitDiagnostics(program).some(d => d.category === ts.DiagnosticCategory.Error)) {
     throw new Error('type check failed');
   }
+  if (plan.digestSource) {
+    // The compiler may resolve an extensionless import differently from
+    // either runtime (for example with tsconfig moduleSuffixes).
+    const test = program.getSourceFile(path.resolve(root, plan.testPath));
+    const subject = program.getSourceFile(path.resolve(root, plan.digestSource));
+    const imports = test.statements.filter(ts.isImportDeclaration);
+    if (!subject || imports.length !== 1 ||
+        !program.getTypeChecker().getSymbolAtLocation(imports[0].moduleSpecifier)?.declarations?.includes(subject)) {
+      throw new Error('unexpected digest regression type binding');
+    }
+  }
   const version = execFileSync('/opt/harness/node_modules/@esbuild/linux-x64/bin/esbuild', ['--version'], { encoding: 'utf8' }).trim();
   process.stdout.write('+typescript' + ts.version + '+esbuild' + version);
 }

@@ -81,7 +81,7 @@ func unshadowedTagPackage(root *os.Root, g Goal, pkg string) bool {
 		if !strings.HasSuffix(name, ".go") || name == path.Base(g.Path) {
 			continue
 		}
-		data, ok := boundedGoSource(root, path.Join(dir, name), int64(min(remaining, maxFile)))
+		data, ok := boundedSource(root, path.Join(dir, name), int64(min(remaining, maxFile)))
 		if !ok {
 			return false
 		}

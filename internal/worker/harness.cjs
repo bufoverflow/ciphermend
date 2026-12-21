@@ -25,11 +25,17 @@ async function runTests({ plan, base }) {
       if (typeof mod[name] !== 'function') throw new Error('invalid test export');
       let passed;
       try {
-        passed = await mod[name]() !== false;
+        const value = await mod[name]();
+        // The generated typed oracle returns an explicit boolean. Neither
+        // an exception nor a missing result establishes a digest mismatch.
+        if (plan.digestSource && regression && typeof value !== 'boolean') {
+          throw new Error('missing digest verdict');
+        }
+        passed = value !== false;
       } catch (error) {
         // A failed assertion may establish a baseline mismatch. Import,
         // syntax and runtime errors invalidate the run.
-        if (!regression || !['Error', 'AssertionError'].includes(error?.name)) throw error;
+        if (plan.digestSource || !regression || !['Error', 'AssertionError'].includes(error?.name)) throw error;
         passed = false;
       }
       if (!passed && !regression) throw new Error('other test failed');
@@ -53,11 +59,14 @@ const plan = JSON.parse(process.argv[2]);
 function bundleTests() {
   const { execFileSync } = require('node:child_process');
   const out = fs.mkdtempSync('/tmp/ciphermend-tests-');
+  const regression = plan.path;
+  const metadata = path.join(out, 'bundle.json');
   const args = [
     '--bundle', '--format=esm', '--platform=' + plan.runtime, '--target=es2022',
     '--outdir=' + out, '--out-extension:.js=.mjs', '--log-level=error'
   ];
   if (!fs.existsSync('tsconfig.json')) args.push('--jsx=automatic');
+  if (plan.digestSource) args.push('--metafile=' + metadata);
   if (plan.runtime === 'node') {
     // CommonJS dependencies can require Node builtins inside the ESM bundle.
     args.push('--banner:js=import {createRequire as __cmRequire} from "node:module";const require=__cmRequire(import.meta.url);');
@@ -70,6 +79,16 @@ function bundleTests() {
     return modulePath;
   });
   execFileSync('/opt/harness/node_modules/@esbuild/linux-x64/bin/esbuild', args, { stdio: 'ignore' });
+  if (plan.digestSource) {
+    // Bundler resolution can vary by runtime and repository settings. A
+    // sibling module with the same stem must never stand in for the patch.
+    const { inputs } = JSON.parse(fs.readFileSync(metadata, 'utf8'));
+    const imports = inputs[regression]?.imports;
+    if (imports?.length !== 1 || imports[0].kind !== 'import-statement' ||
+        imports[0].external || imports[0].path !== plan.digestSource || !inputs[plan.digestSource]) {
+      throw new Error('unexpected digest regression import');
+    }
+  }
   root = out;
 }
 

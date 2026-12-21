@@ -1,6 +1,7 @@
 package repair
 
 import (
+	"path"
 	"regexp"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 const (
 	JSSourcePatch = "js-source-patch"
+	TSSourcePatch = "ts-source-patch"
 	GoSourcePatch = "go-source-patch"
 )
 
@@ -52,7 +54,7 @@ func sourceTarget(decls []js.Statement, factory, export string) js.Statement {
 }
 
 func (p Candidate) SourcePatch() bool {
-	return p.Goal != nil && (p.Goal.Kind == JSSourcePatch || p.Goal.Kind == GoSourcePatch)
+	return p.Goal != nil && (p.Goal.Kind == JSSourcePatch || p.Goal.Kind == GoSourcePatch || p.Goal.TypeScriptSource())
 }
 
 // ModelMetadata exposes only checked identifiers, contract fields and, for
@@ -62,7 +64,14 @@ func (p Candidate) ModelMetadata() map[string]string {
 		return nil
 	}
 	meta := p.Goal.Metadata()
-	if p.Goal.Kind == GoSourcePatch {
+	if p.Goal.TypeScriptSource() {
+		s := p.tsSite
+		if s == nil || !p.Goal.valid() || *p.Goal != s.goal {
+			return nil
+		}
+		meta["task"], meta["param"], meta["output"] = TSSourcePatch, s.param, s.output
+		meta["language"] = strings.TrimPrefix(path.Ext(p.Goal.Path), ".")
+	} else if p.Goal.Kind == GoSourcePatch {
 		s := p.tagSite
 		if s == nil || !p.Goal.valid() || *p.Goal != s.goal {
 			return nil
@@ -83,6 +92,9 @@ func (p Candidate) ModelMetadata() map[string]string {
 // module. The second result is a summary for the independent contract check,
 // never the source of the implementation.
 func (p Candidate) WithSource(body string) (Candidate, string, error) {
+	if p.Goal.TypeScriptSource() {
+		return p.withTSSource(body)
+	}
 	if p.Goal != nil && p.Goal.Kind == GoSourcePatch {
 		return p.withGoSource(body)
 	}
