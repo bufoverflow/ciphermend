@@ -145,17 +145,20 @@ The [developer specification](docs/ciphermend-developer-spec.md) describes a bro
 
 ## Development
 
+Run `make` from the repository root with Go 1.25 or later to build `bin/ciphermend` and `bin/ciphermend-worker`. Use `make help` for all targets.
+
 ```sh
-go mod verify
-go vet ./...
-go test -race ./...
-go test -C examples/interop ./...
+make test
+make check
+make scan ROOT=examples/typescript
+make cbom ROOT=examples/javascript > cbom.json
 ```
 
-The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned image above. The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
+`make check` verifies modules and formatting, runs vet and race tests, and scans all three examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
 
 ```sh
-CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m ./internal/worker ./internal/repair
+image=$(sh docs/examples/build-js.sh)
+CIPHERMEND_JS_IMAGE="$image" make test-docker
 image=$(sh docs/examples/build-proxy.sh)
 CIPHERMEND_PROXY_IMAGE="$image" go test -v -run '^TestOfflineCryptoUpgrade$' -count=1 -timeout=16m ./internal/repair
 ```
