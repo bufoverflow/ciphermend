@@ -248,7 +248,10 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		rec.Reason = "Missing approved image or policy for validation profile " + job.Profile()
 		return errors.New("validation profile unavailable")
 	}
-	if !s.modelReview(ctx, g, st, p, rec) {
+	accepted := s.modelReview(ctx, g, st, p, rec)
+	recommendation := repair.Recommend(p, st.Report, rec.ModelState, rec.ModelNote)
+	rec.Recommendation = &recommendation
+	if !accepted {
 		rec.State = "needs-review"
 		rec.Reason = "The required migration proposal is unavailable. No new patch was published."
 		return nil
@@ -279,7 +282,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if rec.ModelState != "" {
 			body += "\n\nModel review status `" + rec.ModelState + "`."
 		}
-		body += "\n\n" + p.ImpactMarkdown(rec.Validation)
+		body += "\n\n" + recommendation.Markdown() + "\n\n" + p.ImpactMarkdown(rec.Validation)
 		if rec.Validation != nil && rec.Validation.Passed {
 			body += "\n\n" + measurement(*rec.Validation)
 		}

@@ -80,22 +80,23 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
-	RequestedModel string         `json:"requested_model,omitempty"`
-	ReportedModel  string         `json:"reported_model,omitempty"`
-	ChargePending  bool           `json:"charge_pending,omitempty"`
-	Impact         impact.Report  `json:"impact"`
-	Key            string         `json:"key"`
-	FindingID      string         `json:"finding_id"`
-	Related        []string       `json:"related,omitempty"`
-	Basis          string         `json:"basis_digest"`
-	Evidence       string         `json:"evidence"`
-	State          string         `json:"state"`
-	Reason         string         `json:"reason,omitempty"`
-	Notes          string         `json:"release_notes,omitempty"`
-	ModelNote      string         `json:"model_note,omitempty"`
-	ModelState     string         `json:"model_state,omitempty"`
-	Validation     *worker.Result `json:"validation,omitempty"`
-	Delivery       forge.Delivery `json:"delivery"`
+	Recommendation *repair.Guidance `json:"recommendation,omitempty"`
+	RequestedModel string           `json:"requested_model,omitempty"`
+	ReportedModel  string           `json:"reported_model,omitempty"`
+	ChargePending  bool             `json:"charge_pending,omitempty"`
+	Impact         impact.Report    `json:"impact"`
+	Key            string           `json:"key"`
+	FindingID      string           `json:"finding_id"`
+	Related        []string         `json:"related,omitempty"`
+	Basis          string           `json:"basis_digest"`
+	Evidence       string           `json:"evidence"`
+	State          string           `json:"state"`
+	Reason         string           `json:"reason,omitempty"`
+	Notes          string           `json:"release_notes,omitempty"`
+	ModelNote      string           `json:"model_note,omitempty"`
+	ModelState     string           `json:"model_state,omitempty"`
+	Validation     *worker.Result   `json:"validation,omitempty"`
+	Delivery       forge.Delivery   `json:"delivery"`
 }
 type State struct {
 	InventoryAt       time.Time                `json:"inventory_at,omitzero"`

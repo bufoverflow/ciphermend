@@ -78,16 +78,17 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 }
 
 type proposal struct {
-	Impact     impact.Report  `json:"impact"`
-	Reason     string         `json:"reason,omitempty"`
-	Key        string         `json:"key"`
-	Finding    string         `json:"finding"`
-	Related    []string       `json:"related,omitempty"`
-	State      string         `json:"state"`
-	Release    string         `json:"release_notes"`
-	Runtime    string         `json:"runtime,omitempty"`
-	TypeScript bool           `json:"typescript,omitempty"`
-	Result     *worker.Result `json:"validation,omitempty"`
+	Recommendation repair.Guidance `json:"recommendation"`
+	Impact         impact.Report   `json:"impact"`
+	Reason         string          `json:"reason,omitempty"`
+	Key            string          `json:"key"`
+	Finding        string          `json:"finding"`
+	Related        []string        `json:"related,omitempty"`
+	State          string          `json:"state"`
+	Release        string          `json:"release_notes"`
+	Runtime        string          `json:"runtime,omitempty"`
+	TypeScript     bool            `json:"typescript,omitempty"`
+	Result         *worker.Result  `json:"validation,omitempty"`
 }
 
 func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
@@ -171,6 +172,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	for _, p := range candidates {
 		item := proposal{Key: p.Key(), Finding: p.Finding.ID, Release: p.Notes(), State: "planned", Runtime: p.Runtime, TypeScript: p.TypeScript}
 		item.Impact = p.Impact
+		item.Recommendation = repair.Recommend(p, report, "", "")
 		for _, f := range p.Related {
 			item.Related = append(item.Related, f.ID)
 		}
