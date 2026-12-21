@@ -60,6 +60,13 @@ func Recommend(p Candidate, report inventory.Report, modelState, note string) Gu
 	g.Callers = len(callers)
 	g.Incomplete = g.Incomplete || g.Sites == 0 || len(covered) != g.Sites
 	switch {
+	case p.Goal != nil && p.Goal.Kind == "go-raw-tag":
+		g.Action = "Restore the approved raw authentication tag output"
+		g.Basis = "The source and output contract are pinned. Known answers use published RFC 4231 vectors."
+		g.Focus = "Verify downstream readers, tag lengths, stored values and migration of prior encodings."
+		if modelState == "program_accepted" {
+			g.ModelRole = "proposed a typed encoding correction"
+		}
 	case p.Goal != nil:
 		g.Action = "Validate the generated digest implementation"
 		g.Basis = "The operator pinned a byte-view contract and the original source. Independent expected values are computed in Go."

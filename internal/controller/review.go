@@ -35,6 +35,7 @@ func (s *Service) authorize(g Grant, c config.Config) error {
 }
 
 func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error) {
+	st.modelFindings = 0
 	st.Status = "snapshot_failed"
 	repo, err := s.Remote(ctx, g)
 	if err != nil {
@@ -361,6 +362,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			} else {
 				body += " Required JavaScript tests run in " + label + "."
 			}
+		}
+		if rec.ContractReview != "" {
+			body += "\n\nIndependent typed contract review: `" + rec.ContractReview + "`."
 		}
 		if rec.ModelState != "" {
 			body += "\n\nModel review status `" + rec.ModelState + "`."

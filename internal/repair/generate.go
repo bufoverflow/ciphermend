@@ -26,6 +26,7 @@ import (
 // Goal authorizes one interface on a reviewed revision. It carries no
 // replacement, test code, executable tools, provider input or model prompt.
 type Goal struct {
+	Kind         string `json:"kind,omitempty"`
 	Path         string `json:"path"`
 	SHA          string `json:"original_sha256"`
 	Export       string `json:"export"`
@@ -39,12 +40,21 @@ var invalidGoal = errors.New("invalid digest generation contract")
 
 func (g Goal) valid() bool {
 	_, err := hex.DecodeString(g.SHA)
+	if g.Kind == "go-raw-tag" {
+		return err == nil && len(g.SHA) == 64 && g.Algorithm == "hmac-sha256" && g.Encoding == "raw" && regexp.MustCompile(`^[A-Z][a-zA-Z0-9_]{0,79}$`).MatchString(g.Export) && regexp.MustCompile(`^([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.go$`).MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go") && len(g.Path) <= 512
+	}
+	if g.Kind != "" && g.Kind != "digest-patch" {
+		return false
+	}
 	return err == nil && len(g.SHA) == 64 && worker.ValidJSSourcePath(g.Path) && path.Ext(g.Path) == ".mjs" &&
 		identifier.MatchString(g.Export) && (g.Algorithm == "sha256" || g.Algorithm == "sha384" || g.Algorithm == "sha512") &&
 		(g.Encoding == "hex" || g.Encoding == "base64" || g.Encoding == "base64url")
 }
 
 func (g Goal) Metadata() map[string]string {
+	if g.Kind == "go-raw-tag" {
+		return map[string]string{"task": g.Kind, "algorithm": g.Algorithm, "encoding": g.Encoding, "input": "bytes"}
+	}
 	return map[string]string{"task": "digest-patch", "input": "uint8array", "algorithm": g.Algorithm, "encoding": g.Encoding}
 }
 
@@ -166,6 +176,12 @@ func (g Goal) oracle(data []byte) string {
 
 func (p Candidate) WithProgram(program string) (Candidate, error) {
 	g, s := p.Goal, p.site
+	if g != nil && g.Kind == "go-raw-tag" {
+		if !g.valid() || p.Finding.Scope != "core-library" || program != "RAW|HMAC-SHA256" || len(p.Files[g.Path]) == 0 || len(p.Files) != 2 || p.Regression != "TestCiphermendRawTag" {
+			return Candidate{}, invalidGoal
+		}
+		return p, nil
+	}
 	if g == nil || s == nil || !g.valid() {
 		return Candidate{}, invalidGoal
 	}
@@ -224,6 +240,23 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 	for _, g := range goals {
 		if !g.valid() {
 			return nil, invalidGoal
+		}
+		if g.Kind == "go-raw-tag" {
+			if requiresBinding(r, g.Path) {
+				continue
+			}
+			candidate, err := generateGoTag(dir, g, c, r, used)
+			if err != nil {
+				return nil, err
+			}
+			if candidate != nil {
+				for path := range candidate.Files {
+					used[path] = true
+				}
+				existing = append(existing, *candidate)
+				r.Findings = append(r.Findings, candidate.Finding)
+			}
+			continue
 		}
 		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
 		if requiresBinding(r, g.Path) || c.Validation.JavaScript != "node" || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {

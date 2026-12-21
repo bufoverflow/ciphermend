@@ -69,6 +69,8 @@ func (p Candidate) Release(base string, files map[string][]byte, result *worker.
 		add("canary", "Canary v2 issuance for opted-in peers only. Stop issuance on verification failures or latency regressions.")
 		add("issuance", "Expand issuance after compatibility, capacity and rollback checks pass.")
 		add("retire", "Retire legacy verification only after outstanding v1 artifacts expire and consumers have migrated.")
+	case p.Goal != nil && p.Goal.Kind == "go-raw-tag":
+		add("readers", "Update tag readers and stored encodings before changing any producer. Check published known answers and compatibility.")
 	case p.Goal != nil:
 		add("consumers", "Identify persisted digests and caches derived from partial views. Keep existing entries available during migration.")
 		add("recompute", "Recompute affected entries from the original input and verify whole-buffer and slice compatibility.")

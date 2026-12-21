@@ -335,12 +335,13 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 		if op.Answer == "" || op.Actual > op.Quote || exceeded(op.Chat, op.Messages, op.Receipt) {
 			return reply, errors.New("settled operation without answer")
 		}
-		err = json.Unmarshal([]byte(op.Answer), &reply)
-		if prompt == digestInstruction && (err != nil || !reply.validDigestDecision()) {
-			return Response{}, errors.New("invalid stored digest decision")
+		stored := []byte(op.Answer)
+		if !unambiguous(stored) || json.Unmarshal(stored, &reply) != nil ||
+			reply.Operation != opID || reply.Model != p.Name || !reply.validDecision(prompt) {
+			return Response{}, errors.New("invalid stored model decision")
 		}
 		reply.Charge = &op.Actual
-		return reply, err
+		return reply, nil
 	}
 	client := http.Client{Timeout: 60 * time.Second}
 	if g.Client != nil {
@@ -367,6 +368,9 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote int64, headers http.Header, raw []byte) (Response, error) {
 	var reply Response
 	var err error
+	if !unambiguous(raw) {
+		return Response{}, ErrPending
+	}
 	r := p.inspectRoute(headers, raw)
 	var receipt *TokenReceipt
 	switch {
@@ -392,21 +396,14 @@ func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote in
 		return Response{}, err
 	}
 	reply.Model = r.Model
-	if prompt != digestInstruction {
+	if prompt == instruction {
 		reply.Note = strings.TrimSpace(reply.Note)
 	}
 	var normalized []byte
 	// An unusable generation may still be billable. Persist only the receipt
 	// and structured decision when a refusal or unexpected route occurs.
 	breach := *reply.Charge > quote || exceeded(p.Chat, p.Messages, receipt)
-	valid := reply.Note != "" && len(reply.Note) <= 2000
-	switch prompt {
-	case migrationInstruction:
-		valid = !reply.Investigation && (reply.Note == ProposeDualVerify || reply.Note == DeferMigration)
-	case digestInstruction:
-		valid = reply.validDigestDecision()
-	}
-	if !breach && valid && r.err() == nil {
+	if !breach && reply.validDecision(prompt) && r.err() == nil {
 		normalized, _ = json.Marshal(reply)
 	}
 	if err = l.settle(id, opID, 1, *reply.Charge, string(normalized), receipt, r); err != nil {

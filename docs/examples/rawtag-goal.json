@@ -1,0 +1,10 @@
+[
+  {
+    "kind": "go-raw-tag",
+    "path": "tag.go",
+    "original_sha256": "ed27700d10cafc5572f4a9f7d3ac17ed6ca685e2b1d74ff4d3a5802984b8f074",
+    "export": "RawTag",
+    "algorithm": "hmac-sha256",
+    "encoding": "raw"
+  }
+]

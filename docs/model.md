@@ -273,3 +273,22 @@ before restoring service. The CLI provides no automatic suspension reset.
 Each planned repair has a structured recommendation in CLI JSON. Controller records and PRs add the outcome of any authorized model review. For a published dependency fix the model can prioritize `TEST_INTEROPERABILITY` or `CHECK_ROLLBACK`. Other text cannot change the recommendation. The advisory ID, target version and source records come from the local matcher. Approved signature changes reference [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) and [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4).
 
 The controller combines the response with locally indexed uses, callers and capacity checks. Zero correlated sites means no static match was established. Inspect repository context before rollout. Model choices never establish applicability or readiness.
+
+## Generated programs and independent contract review
+
+An optional `require_model` on an operator goal requires two independently billed requests. The first chooses an approved typed operation. The second compares that operation with its declared algorithm and encoding using a fresh prompt and no conversation history. Each request has a separate idempotency key and reservation in the same repository budget. Both may use the configured model. No source, file paths, keys, tests, patch or model prose are passed to the second request.
+
+A refusal, fallback, missing reservation, disagreement or malformed program stops the proposal. The controller limits model work to ten findings per review. Deterministic work can continue. The typed comparison is limited to the declared operations. A validated change still needs isolated regression evidence and core work still needs independent signed verification.
+
+Two source-bound goal families are available.
+
+| Contract | Approved operation | Independent evidence |
+| --- | --- | --- |
+| [JavaScript digest](examples/goals.json) | Digest only the requested byte view, optionally copying it | Exact output checks on empty, partial and non-ASCII inputs plus operation benchmarks |
+| [Go authentication tag](examples/rawtag-goal.json) | Return the raw HMAC-SHA-256 bytes required by the pinned API | Published known answers and separate core verification |
+
+Keep these files outside the target checkout. An unrecognized source shape produces no automatic edit. The local CLI can preview deterministic proposals without contacting a provider.
+
+```sh
+bin/ciphermend scan -root examples/interop -goals docs/examples/rawtag-goal.json
+```

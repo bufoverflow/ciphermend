@@ -54,6 +54,11 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 		}
 		return !required
 	}
+	if st.modelFindings >= 10 {
+		rec.ModelState = "run_limit"
+		return !required
+	}
+	st.modelFindings++
 	rec.RequestedModel = profile.Name
 	data := map[string]string{"module": f.Package, "from": f.Current, "to": f.Fixed, "advisory": f.Advisory}
 	if required && p.Goal != nil {
@@ -80,7 +85,32 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 	case err != nil:
 		rec.ModelState = "provider_unavailable"
 	case required && p.Goal != nil:
-		if _, err := p.WithProgram(response.Note); err == nil && !response.Investigation {
+		if proposed, err := p.WithProgram(response.Note); err == nil && !response.Investigation {
+			// A separate request sees only the approved contract and typed program.
+			// Its reply cannot substitute for a regression or signed core evidence.
+			meta := map[string]string{"task": "verify-contract", "kind": data["task"], "program": response.Note, "algorithm": data["algorithm"], "encoding": data["encoding"]}
+			checkKey := reviewKey(g, profile, st, proposed, meta)
+			verdict, e := gateway.Review(ctx, g.ID, limit, checkKey, meta)
+			if e != nil || verdict.Investigation || verdict.Note != "CONTRACT_MATCH" {
+				rec.ContractReview = "not-approved"
+				rec.ModelState = "contract_deferred"
+				if errors.Is(e, model.ErrDeferred) {
+					st.Deferred = true
+					rec.ModelState = "deferred_budget"
+				}
+				if errors.Is(e, model.ErrPending) {
+					rec.ChargePending = true
+					rec.ModelState = "provider_charge_unresolved"
+				}
+				if errors.Is(e, model.ErrRouted) {
+					rec.ModelState = "route_unverified"
+				}
+				if errors.Is(e, model.ErrRefused) {
+					rec.ModelState = "refused"
+				}
+				return false
+			}
+			rec.ContractReview = "match"
 			rec.Program = response.Note
 			rec.ModelState = "program_accepted"
 			return true

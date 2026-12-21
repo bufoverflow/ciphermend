@@ -65,13 +65,18 @@ func TestGatedDigestGeneration(t *testing.T) {
 			s, remote, g, st := generationReview(t)
 			var calls atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				calls.Add(1)
+				attempt := calls.Add(1)
 				var wire struct{ Messages []struct{ Content string } }
-				const meta = `{"algorithm":"sha384","encoding":"base64url","input":"uint8array","task":"digest-patch"}`
+				meta := `{"algorithm":"sha384","encoding":"base64url","input":"uint8array","task":"digest-patch"}`
+				decision := tc.decision
+				if attempt == 2 {
+					meta = `{"algorithm":"sha384","encoding":"base64url","kind":"digest-patch","program":"VIEW|COPY|SHA384|BASE64URL","task":"verify-contract"}`
+					decision = "CONTRACT_MATCH"
+				}
 				if req.Header.Get("Authorization") != "Bearer test-key" || json.NewDecoder(req.Body).Decode(&wire) != nil || len(wire.Messages) != 1 || wire.Messages[0].Content != meta {
 					t.Error("unexpected authorization or generation payload")
 				}
-				fmt.Fprintf(w, `{"id":"msg_123","model":"review-1","type":"message","role":"assistant","stop_reason":%q,"content":[{"type":"text","text":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, tc.stop, tc.decision)
+				fmt.Fprintf(w, `{"id":"msg_123","model":"review-1","type":"message","role":"assistant","stop_reason":%q,"content":[{"type":"text","text":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, tc.stop, decision)
 			}))
 			defer server.Close()
 			s.ModelClient = server.Client()
@@ -82,7 +87,7 @@ func TestGatedDigestGeneration(t *testing.T) {
 			run := s.Run
 			var validated string
 			s.Run = func(ctx context.Context, root string, j worker.Job) (worker.Result, error) {
-				if len(remote.published) != 0 || calls.Load() != 1 || validated != "" {
+				if len(remote.published) != 0 || calls.Load() != 2 || validated != "" {
 					t.Fatal("publication or validation occurred out of order")
 				}
 				if j.Runtime != "node" || j.Regression != "TestDigestContract" || len(j.Files) != 2 ||
@@ -112,7 +117,11 @@ func TestGatedDigestGeneration(t *testing.T) {
 			}
 			err := s.review(t.Context(), g, &st)
 			accepted := tc.status == "program_accepted"
-			if calls.Load() != 1 || len(st.Records) != 1 || (validated != "") != accepted {
+			expected := int32(1)
+			if accepted {
+				expected = 2
+			}
+			if calls.Load() != expected || len(st.Records) != 1 || (validated != "") != accepted {
 				t.Fatalf("unexpected review outcome: %s, %v, requests %d", st.Status, err, calls.Load())
 			}
 			for _, rec := range st.Records {

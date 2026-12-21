@@ -88,6 +88,7 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
+	ContractReview string              `json:"contract_review,omitempty"`
 	Recreate       bool                `json:"recreate,omitempty"`
 	FirstSeen      time.Time           `json:"first_seen,omitzero"`
 	Priority       string              `json:"priority,omitempty"`
@@ -114,6 +115,7 @@ type Record struct {
 	Delivery       forge.Delivery      `json:"delivery"`
 }
 type State struct {
+	modelFindings     int
 	InventoryAt       time.Time                `json:"inventory_at,omitzero"`
 	ID                int64                    `json:"id"`
 	Installation      int64                    `json:"installation_id"`
