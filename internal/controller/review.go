@@ -217,6 +217,11 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 				}
 			}
 		}
+		if rec.Release == nil || rec.State == "blocked" {
+			plan := p.Release(st.SHA, nil, nil, false, rec.Reason)
+			rec.Release = &plan
+			rec.Notes = plan.Markdown()
+		}
 		requiresReview = requiresReview || ((p.Signature != nil || p.Goal != nil) && rec.Reason != "")
 		st.Records[rec.Key] = rec
 	}
@@ -269,6 +274,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		job = p.Job(g.ID, st.SHA, image, c)
 	}
 	publish := func(files map[string][]byte, ready bool) error {
+		plan := p.Release(st.SHA, files, rec.Validation, ready, rec.Reason)
+		rec.Release = &plan
+		rec.Notes = plan.Markdown()
 		if !g.Publish {
 			return nil
 		}
@@ -319,7 +327,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 				body += "\n\nInvestigation draft. The repair has not cleared all readiness conditions. " + rec.Reason
 			}
 		}
-		d, err := repo.Publish(ctx, forge.Proposal{Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.PRs.Limit, ExpectedHead: rec.Delivery.Head, ReleaseNotes: p.Notes()})
+		d, err := repo.Publish(ctx, forge.Proposal{Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.PRs.Limit, ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
 		if err == nil {
 			rec.Delivery = d
 			rec.State = d.State

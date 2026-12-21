@@ -147,6 +147,12 @@ Add `"portfolios": [{"installation_id": 67890, "api_token_env": "COMPANY_INVENTO
 
 The view refreshes from a consistent snapshot of the latest scans. It groups algorithms by purpose, counts sites and repositories, lists affected repository IDs and exposes unresolved observations, scan times and coverage. Totals exclude stale, unscanned and disabled rows. Inspect those statuses before interpreting a zero. Follow up with the per-repository inventory to see locations and dependencies. Static evidence cannot prove deployment coverage. The Node adapter also recognizes [asymmetric key types](https://nodejs.org/api/crypto.html) including ML-KEM, ML-DSA and SLH-DSA.
 
+### Prepare a release
+
+Each PR carries a rollout sequence, compatibility checks and recovery guidance. The CLI includes a structured `release_plan` for each candidate. The controller's read-only release queue binds proposals to the reviewed base, PR head, worker job digest and SHA-256 of the proposed file map. A prepared plan still requires the repository's normal review and merge process. After merge, rebuild from the actual release commit and verify the resulting artifact independently.
+
+The queue uses the last reviewed snapshot. Pending pushes, stale evidence, draft status, blocked capacity and conflicting edits hold preparation. When two proposals share a file, follow `revalidate_after` and run a fresh review on the new base before using the later plan. Steps are ordered by their `after` dependencies. Reader deployment precedes issuance, and old verification stays available through the compatibility window. The bot does not merge, sign, publish or deploy the application.
+
 ### Repository API
 
 Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administrative routes separately at the proxy. Replace `{id}` with the numeric GitHub repository ID.
@@ -155,6 +161,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 | --- | --- |
 | `GET /v1/repositories/{id}/status` | Latest snapshot, review and delivery state, validation evidence and next review |
 | `GET /v1/repositories/{id}/inventory` | Usage inventory, dependencies, findings and coverage gaps. Add `?format=cbom` for CycloneDX. |
+| `GET /v1/repositories/{id}/release-plan` | Ordered preparation steps, evidence bindings, holds, overlapping file dependencies and recovery guidance |
 | `GET /v1/repositories/{id}/findings` | Current repository findings |
 | `GET /v1/findings/{finding}` | One finding scoped to the bearer token |
 | `GET /v1/repositories/{id}/budget` | UTC month, spend, reserved balance and unresolved model operations in nanodollars |

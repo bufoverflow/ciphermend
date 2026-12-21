@@ -401,11 +401,12 @@ Only Ciphermend requests count toward its ledger. Independent use of a company k
 ### Defensive review boundary
 
 Fixed instructions limit requests to defensive inventory, published updates and NIST migration guidance. Treat all submitted metadata as untrusted data.
-The current gateway accepts two request shapes.
+The current gateway accepts three request shapes.
 
 | Review | Allowed metadata | Effect |
 | --- | --- | --- |
-| Public advisory | Package, current version, proposed version and advisory ID | Record a compatibility note or investigation suggestion. A deterministic fix with independent evidence can proceed without this review. |
+| Digest generation | Task, Uint8Array input, approved SHA-2 digest and encoding | The controller compiles a constrained view or copy program and independently derives expected outputs. No generated source is accepted. |
+| Public advisory | Package, current version, proposed version and advisory ID | Prioritize interoperability or rollback checks, or suggest investigation. A deterministic fix with independent evidence can proceed without this review. |
 | Approved signature recipe with `require_model` | Task, ES256 source, named SLH-DSA target and dual-verification stage | Only an exact `PROPOSE_DUAL_VERIFY` without an investigation flag permits the reviewed template to proceed to validation. `DEFER`, unexpected output or unavailable review stops that proposal. |
 
 Do not transmit repository names, source, logs, patches, prior completions or private findings.
@@ -767,6 +768,8 @@ Every endpoint must authorize the numeric repository ID and reject cross-tenant 
 | `POST /v1/github/webhooks` | GitHub | Signed raw event, durable receipt, asynchronous processing |
 | `GET /v1/repositories/{id}/status` | Authorized user | Coverage, active work, PRs, effective config, budget and next review |
 | `POST /v1/repositories/{id}/reviews` | Authorized user | Manual review demand with an idempotency key |
+| `GET /v1/installations/{id}/inventory` | Dedicated installation reader | Current algorithm and purpose totals with repository IDs, freshness and gaps. Exclude stale and disabled rows from counts. |
+| `GET /v1/repositories/{id}/release-plan` | Repository reader | Last reviewed base, ordered steps, validated file digests, readiness and revalidation dependencies |
 | `GET /v1/repositories/{id}/inventory` | Authorized user | Paginated native inventory or requested CBOM export |
 | `GET /v1/repositories/{id}/findings` | Authorized user | Filtered, paginated findings with disclosure-aware fields |
 | `GET /v1/findings/{id}` | Authorized user | Evidence, plans, validation, and delivery state |
@@ -786,6 +789,8 @@ A budget deferral is a persisted workflow state, not a generic server failure.
 List endpoints use opaque cursors and bounded page sizes.
 
 ## 18 PR maintenance and release preparation
+
+The pilot prepares a release queue from persisted validation records. Each plan records the checkout SHA, proposed file set digest, validation job digest, compatibility, recovery and ordered steps. The queue adds the PR head and excludes suppressed, private and human-adopted records. The controller withholds preparation for missing evidence, stale reviews and unready PRs. When multiple changes touch the same files, it orders them by stable repair key and marks later changes for revalidation on a new base. The queue is a snapshot. Verify the actual release commit and rebuild the artifact before publication.
 
 Before the bot creates a PR, it reconciles existing Ciphermend, Dependabot, and Renovate work for the same repair target.
 Associate compatible existing work rather than duplicating it.

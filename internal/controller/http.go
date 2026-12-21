@@ -111,6 +111,8 @@ func (s *Service) repoAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, st.Report)
+	case "release-plan":
+		respond(w, 200, releases(st, time.Now().UTC()))
 	case "findings":
 		respond(w, 200, st.Report.Findings)
 	case "budget":
