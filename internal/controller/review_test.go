@@ -96,7 +96,7 @@ func setupReview(t *testing.T) (*Service, *testRemote, State) {
 	return s, r, st
 }
 func TestApprovalAndRevalidation(t *testing.T) {
-	s, r, st := setupReview(t)
+	s, r, st := approvedReview(t)
 	g := s.Grants[1]
 	if e := s.review(t.Context(), g, &st); e != nil {
 		t.Fatal(e)
@@ -260,7 +260,7 @@ func TestScheduleLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if st.Status == "complete" && !st.Running {
+			if st.Status == "needs-review" && !st.Running {
 				return
 			}
 		}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestReleaseSharedFileOrdering(t *testing.T) {
-	s, _, _ := setupReview(t)
+	s, _, _ := approvedReview(t)
 	persistReleaseReview(t, s, s.Grants[1])
 	st, err := s.load(1)
 	if err != nil {
@@ -25,6 +25,7 @@ func TestReleaseSharedFileOrdering(t *testing.T) {
 		r := original
 		r.Key = key
 		plan := *original.Release
+		plan.Scope = "integration"
 		if key == "c" {
 			plan.Files = []string{"independent.mjs"}
 		}

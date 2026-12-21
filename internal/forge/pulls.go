@@ -19,6 +19,7 @@ type Proposal struct {
 	ReleaseNotes                                                   string
 	Files                                                          map[string][]byte
 	Ready                                                          bool
+	CoreApproved                                                   bool // Controller verified independent evidence for this exact patch.
 	OpenLimit                                                      int
 }
 
@@ -44,18 +45,51 @@ func (p Proposal) title() string {
 	return prefix + strings.TrimPrefix(p.Title, prefix)
 }
 
+// Reject common control files even inside a nested project. The controller
+// must also restrict writes to the exact paths authorized for the finding.
+func protectedPath(file string) bool {
+	file = strings.ToLower(file)
+	for part := range strings.SplitSeq(file, "/") {
+		switch part {
+		case ".github", ".gitlab", ".circleci", ".buildkite", ".azure-pipelines", ".ci", "ci", ".husky", ".githooks",
+			".gitmodules", ".gitattributes", "codeowners", "owners", "owners_aliases":
+			return true
+		}
+	}
+	name := path.Base(file)
+	switch name {
+	case "bitbucket-pipelines.yml", "cloudbuild.yaml", "cloudbuild.yml", "appveyor.yml", "appveyor.yaml",
+		"buildfile", "buildkite.yml", "buildkite.yaml", "cmakelists.txt", "configure", "configure.ac",
+		"gnumakefile", "gradlew", "mvnw", "pom.xml", "rakefile", "setup.py", "workspace", "workspace.bazel":
+		return true
+	}
+	switch path.Ext(name) {
+	case ".sh", ".bash", ".zsh", ".cmd", ".bat", ".ps1", ".mk", ".cmake", ".gradle", ".bzl", ".dockerfile":
+		return true
+	}
+	for _, stem := range []string{".gitlab-ci", ".travis", ".drone", "azure-pipelines", "jenkinsfile", "build",
+		"dockerfile", "containerfile", "makefile", "taskfile", "settings.gradle", "gulpfile", "gruntfile"} {
+		if name == stem || strings.HasPrefix(name, stem+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func (p Proposal) validate() error {
+	if p.Ready && p.Scope == "core-library" && !p.CoreApproved {
+		return errors.New("core-library promotion requires independent verification")
+	}
 	if p.Key == "" || p.OpenLimit < 0 || !commitID.MatchString(p.BaseSHA) || p.ExpectedHead != "" && !commitID.MatchString(p.ExpectedHead) ||
-		p.Scope != "integration" && p.Scope != "core-library" || len(p.Files) == 0 || len(p.Files) > 100 ||
+		p.Scope != "integration" && p.Scope != "core-library" || len(p.Files) == 0 || len(p.Files) > 20 ||
 		strings.TrimSpace(p.Title) == "" || len(p.title()) > 256 || strings.ContainsAny(p.Title, "\r\n") || strings.TrimSpace(p.Body) == "" ||
 		strings.Contains(p.Body+p.ReleaseNotes, "<!-- ciphermend:") || len(p.section()) > 65535 {
 		return errors.New("invalid GitHub publication proposal")
 	}
 	total := 0
 	for file, data := range p.Files {
-		first, _, _ := strings.Cut(strings.ToLower(file), "/")
 		total += len(data)
-		if !validPath(file) || first == ".github" || first == ".gitmodules" || strings.EqualFold(path.Base(file), ".gitattributes") ||
+		if !validPath(file) || protectedPath(file) ||
 			!utf8.Valid(data) || total > 4<<20 || data == nil {
 			return errors.New("invalid or protected candidate file")
 		}

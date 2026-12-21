@@ -85,7 +85,7 @@ bin/ciphermend validate -root examples/interop \
   -recipes docs/examples/interop.json
 ```
 
-Look for `"state": "validated"` and `"passed": true`. The worker adds the same [RFC 4231 regression](https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2) to the original and candidate snapshots. The original must fail that test. The candidate must pass it and the existing suite. The result includes six cold build samples and migration guidance. The checkout stays unchanged.
+Look for `"state": "needs-review"` and `"passed": true`. Core-library repairs require [independent verification](docs/github.md#independent-verification-for-core-repairs) before promotion. The worker adds the same [RFC 4231 regression](https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2) to the original and candidate snapshots. The original must fail that test. The candidate must pass it and the existing suite. The result includes six cold build samples and migration guidance. The checkout stays unchanged.
 
 **Use a clean checkout.** Local validation streams the whole working tree except `.git` to the isolated worker, including untracked files. Keep secrets, credentials, personal files, the service database and unrelated build outputs outside it. Scope filters select observations and edits. Tests still need the full snapshot.
 

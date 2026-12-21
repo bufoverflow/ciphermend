@@ -78,7 +78,7 @@ func persistReleaseReview(t *testing.T, s *Service, g Grant) {
 }
 
 func TestReleasePlanEvidence(t *testing.T) {
-	s, r, _ := setupReview(t)
+	s, r, _ := approvedReview(t)
 	persistReleaseReview(t, s, s.Grants[1])
 	got := getReleasePlan(t, s, releasePlanURL, repoToken, http.StatusOK)
 	if !got.Fresh || got.SHA != r.snapshot || len(got.Entries) != 1 || len(r.published) != 2 {
@@ -146,11 +146,14 @@ func TestReleasePlanSignatureHold(t *testing.T) {
 }
 
 func TestReleasePlanSerializesSharedFiles(t *testing.T) {
-	s, r, _ := setupReview(t)
+	s, r, _ := approvedReview(t)
 	persistReleaseReview(t, s, s.Grants[1])
 	key := r.published[len(r.published)-1].Key
 	if err := s.update(1, func(cur *State) error {
 		other := cur.Records[key]
+		plan := *other.Release
+		plan.Scope = "integration"
+		other.Release = &plan
 		other.Key = key + "-next"
 		other.Delivery.Number++
 		other.Delivery.Head = strings.Repeat("f", 40)
@@ -167,7 +170,7 @@ func TestReleasePlanSerializesSharedFiles(t *testing.T) {
 }
 
 func TestReleasePlanAccess(t *testing.T) {
-	s, _, _ := setupReview(t)
+	s, _, _ := approvedReview(t)
 	persistReleaseReview(t, s, s.Grants[1])
 	getReleasePlan(t, s, releasePlanURL, "", http.StatusForbidden)
 	getReleasePlan(t, s, releasePlanURL, s.Grants[3].token, http.StatusForbidden)

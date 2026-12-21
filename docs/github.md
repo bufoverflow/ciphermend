@@ -171,4 +171,17 @@ Keep merge queue checks in CI that tests the actual group SHA. The App never mer
 | GitHub source | Up to 20,000 Git tree entries, 16 MiB per file, 64 MiB compressed and 256 MiB expanded. Links, submodules or archive content that differs from Git stop the review. |
 | Repository configuration | One YAML document up to 64 KiB. |
 | Validation | Linux amd64, one root Go module with cgo off or one [JavaScript](javascript.md) or [TypeScript](typescript.md) project. Up to 20,000 files, 8 MiB each and 64 MiB total. See [worker limits](../internal/worker/README.md) for excluded layouts. |
-| Publication | Up to 100 UTF-8 file additions or replacements and 4 MiB total. The publisher rejects deletions and changes under `.github`. |
+| Publication | Up to 20 UTF-8 file additions or replacements and 4 MiB total. The publisher rejects deletions and changes under `.github`. |
+
+### Independent verification for core repairs
+
+Core repairs stay in draft until ordinary validation and independent checks pass. The local CLI can run functional checks. Only the controller can promote. An operator may configure two optional fields on a repository grant.
+
+- `core_verifier_key` holds the trusted verifier's standard base64 Ed25519 public key.
+- `core_evidence_file` names a controller-local JSON array of signed reports. Keep this file and the signing service outside the checkout. Replace the file atomically and request a fresh review. The controller reads it on each review. Missing or invalid evidence holds the change.
+
+Read `core_gates.subject` from the authenticated repository status. The verifier independently checks the exact source, repair key, candidate file digest, runtime image, profile and policy. It must reproduce the candidate and review it separately from generation. It must run known-answer checks, applicable negative vectors and differential tests and complete constant-time and independent patch reviews. A pass for negative vectors requires an applicability check. Do not sign a result on the strength of the controller's ordinary tests.
+
+Use the [Go evidence contract](../internal/gates) to construct an attestation with that subject, UTC issue and expiry times at most seven days apart, and the five check statuses. Sign `Attestation.SigningBytes()` with the verifier's private key and serialize a JSON array of `Entry` values. Use `pass`, `fail` or `not-run` for each check. Maximum 256 entries and 1 MiB per file. The controller never needs the private key. A key change invalidates earlier reviews. Expired reviews trigger reconciliation. The authenticated release queue also checks validity on read.
+
+The publisher limits each proposal to 20 files and 4 MiB total content and blocks common CI, build and ownership paths. Branch rules still apply to all PRs.

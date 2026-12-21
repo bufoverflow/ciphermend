@@ -92,7 +92,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.NextReview = c.Reviews.Deep.Next(now)
 	}
 	st.Config = c
-	policy := repair.Digest([]any{c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	policy := repair.Digest([]any{"core-gates-v1", g.CoreVerifier, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
@@ -222,7 +222,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			rec.Release = &plan
 			rec.Notes = plan.Markdown()
 		}
-		requiresReview = requiresReview || ((p.Signature != nil || p.Goal != nil) && rec.Reason != "")
+		requiresReview = requiresReview || ((p.Signature != nil || p.Goal != nil || rec.Core != nil) && rec.Reason != "")
 		st.Records[rec.Key] = rec
 	}
 	st.Status = "complete"
@@ -273,6 +273,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		}
 		job = p.Job(g.ID, st.SHA, image, c)
 	}
+	if f.Scope == "core-library" {
+		rec.Core = coreReport(g, st, p.Key(), job)
+	}
 	publish := func(files map[string][]byte, ready bool) error {
 		plan := p.Release(st.SHA, files, rec.Validation, ready, rec.Reason)
 		rec.Release = &plan
@@ -316,7 +319,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			body += "\n\nAlso covered by this update: " + related.Evidence
 		}
 		if f.Scope == "core-library" {
-			body += "\n\n**Higher-risk change inside the cryptographic library.** Review the compatibility contract and regression test before merging."
+			body += "\n\n**What can go wrong** — A change inside a cryptographic library can break stored data, wire compatibility or timing guarantees even when ordinary tests pass.\n\n" + rec.Core.Markdown()
 		}
 		if !ready {
 			if rec.Validation != nil && rec.Validation.Passed && rec.Reason != "" {
@@ -327,7 +330,11 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 				body += "\n\nInvestigation draft. The repair has not cleared all readiness conditions. " + rec.Reason
 			}
 		}
-		d, err := repo.Publish(ctx, forge.Proposal{Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.PRs.Limit, ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
+		approved := f.Scope == "core-library" && rec.Core.Passed(time.Now()) && rec.Core.Subject.Files == repair.Digest(files)
+		if ready && f.Scope == "core-library" && !approved {
+			return errors.New("independent evidence expired before publication")
+		}
+		d, err := repo.Publish(ctx, forge.Proposal{CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.PRs.Limit, ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
 		if err == nil {
 			rec.Delivery = d
 			rec.State = d.State
@@ -391,6 +398,17 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 				return errors.New("stale npm proposal")
 			}
 		}
+	}
+	if f.Scope == "core-library" {
+		rec.Core = coreReport(g, st, p.Key(), job)
+	}
+	if f.Scope == "core-library" && !rec.Core.Passed(time.Now()) {
+		rec.Reason = "Independent core-library verification is missing, expired or incomplete."
+		rec.State = "needs-review"
+		if !c.PRs.Drafts {
+			return nil
+		}
+		return publish(resultFiles, false)
 	}
 	rec.Evidence = "fix-validated"
 	rec.State = "validated"

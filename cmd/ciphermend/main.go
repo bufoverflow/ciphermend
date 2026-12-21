@@ -55,7 +55,7 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	case "reconcile":
 		return reconcile(fs, args[1:])
 	case "scan", "validate":
-		return local(ctx, fs, args[1:], out)
+		return local(ctx, fs, args[1:], out, worker.Run)
 	case "npm-catalog":
 		fs.Usage = func() {
 			fmt.Fprintln(fs.Output(), "Usage: ciphermend npm-catalog package@version [package@version ...]")
@@ -92,7 +92,9 @@ type proposal struct {
 	Result         *worker.Result     `json:"validation,omitempty"`
 }
 
-func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
+type localRunner func(context.Context, string, worker.Job) (worker.Result, error)
+
+func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, run localRunner) error {
 	root := fs.String("root", ".", "root of a clean checkout")
 	policy := fs.String("config", "", "path to repository YAML (defaults to all files)")
 	goals := fs.String("goals", "", "approved patch goals outside the checkout")
@@ -211,7 +213,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 				item.Result = &worker.Result{Profile: job.Profile(), Runtime: job.Runtime, Summary: "Supply the matching validation profile and digest-pinned worker image. JavaScript and TypeScript require -js-image."}
 				break
 			}
-			result, err := worker.Run(ctx, *root, job)
+			result, err := run(ctx, *root, job)
 			if err == nil && job.Module != "" {
 				if err = inventory.CheckTarget(ctx, opts, job.Module, job.Version); err != nil {
 					result.Passed = false
@@ -222,6 +224,9 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 				result.Passed = false
 				failed = true
 				item.State = "blocked"
+			} else if p.Finding.Scope == "core-library" {
+				item.State = "needs-review"
+				item.Reason = "Functional checks passed. Core-library changes require independent verification of the patch and cryptographic checks, which local validation cannot attest."
 			} else if reason := p.Hold(result); reason != "" {
 				item.State = "needs-review"
 				item.Reason = reason

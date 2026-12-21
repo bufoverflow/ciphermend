@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bufoverflow/ciphermend/internal/model"
+	"github.com/bufoverflow/ciphermend/internal/worker"
 )
 
 func TestExampleScan(t *testing.T) {
@@ -34,6 +37,52 @@ func TestExampleScan(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalValidationAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, recipes, state, release string
+		passed                                 bool
+	}{
+		{"core checks passed", "interop", "interop", "needs-review", "held", true},
+		{"core checks failed", "interop", "interop", "blocked", "held", false},
+		{"integration checks passed", "javascript", "webcrypto", "validated", "prepared", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(_ context.Context, _ string, j worker.Job) (worker.Result, error) {
+				s := worker.Sample{LatencyNS: 100000, CPUMicrosec: 22, PeakBytes: 567, ArtifactBytes: 998}
+				times := []worker.Sample{s, s, s}
+				r := worker.Result{
+					JobID: j.ID, SourceSHA: j.SourceSHA, Digest: j.Digest, Profile: j.Profile(),
+					Toolchain: "go1.25.14", Files: j.Files, Regression: j.Regression, Passed: tc.passed,
+					Baseline: times, Candidate: times, Runtime: j.Runtime,
+				}
+				if j.Runtime == "both" {
+					r.Runtimes = []string{"node", "browser"}
+					r.Toolchain = "node26.15.0+chromium160.0.8195.19"
+				}
+				return r, nil
+			}
+			args := []string{"-root", "../../examples/" + tc.fixture, "-recipes", "../../docs/examples/" + tc.recipes + ".json", "-js-image", standardImage}
+			var out bytes.Buffer
+			err := local(t.Context(), flag.NewFlagSet("validate", flag.ContinueOnError), args, &out, run)
+			if (err == nil) != tc.passed {
+				t.Fatalf("unexpected functional validation result %v", err)
+			}
+			var report struct{ Repairs []proposal }
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Repairs) != 1 {
+				t.Fatal("expected one proposal", err)
+			}
+			p := report.Repairs[0]
+			if p.State != tc.state || p.ReleasePlan.Status != tc.release || p.Result == nil || p.Result.Passed != tc.passed || p.Result.Files != nil {
+				t.Fatalf("unexpected state %q, release %q, validation %+v", p.State, p.ReleasePlan.Status, p.Result)
+			}
+			if tc.state == "needs-review" && (!strings.Contains(p.Reason, "independent verification") || p.ReleasePlan.Reason != p.Reason || !strings.Contains(p.Release, p.Reason)) {
+				t.Fatal("missing independent verification hold in the CLI result or release notes")
+			}
+		})
+	}
+}
+
 func TestTypeScriptCLI(t *testing.T) {
 	const root = "../../examples/typescript"
 	for _, mode := range []string{"scan", "cbom", "validate"} {

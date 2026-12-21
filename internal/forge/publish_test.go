@@ -323,15 +323,59 @@ func TestRegenerateWithMatchingLease(t *testing.T) {
 	}
 }
 
+func TestCorePublicationRequiresIndependentEvidence(t *testing.T) {
+	p := proposal()
+	p.Scope = "core-library"
+	// No client is configured. A rejected proposal must never request a token.
+	if _, err := new(Repo).Publish(t.Context(), p); err == nil {
+		t.Fatal("promoted an unapproved core patch")
+	}
+	p.Ready = false
+	if err := p.validate(); err != nil {
+		t.Fatal("blocked an unapproved investigation draft", err)
+	}
+	p.Ready, p.CoreApproved = true, true
+	if err := p.validate(); err != nil {
+		t.Fatal("blocked an independently approved core patch", err)
+	}
+}
+
+func TestPublicationFileLimit(t *testing.T) {
+	p := proposal()
+	for i := 1; i < 20; i++ {
+		p.Files[fmt.Sprintf("src/file%d.go", i)] = []byte("package example")
+	}
+	if err := p.validate(); err != nil {
+		t.Fatalf("expected 20 files to be accepted: %v", err)
+	}
+	p.Files["extra.go"] = []byte("package example")
+	if p.validate() == nil {
+		t.Fatal("accepted 21 files")
+	}
+}
+
 func TestRejectProtectedOrEmptyDiff(t *testing.T) {
-	for _, file := range []string{"", "../outside", ".git/HEAD", ".github/workflows/run.yml", configPath, ".GitHub/actions/action.yaml", "x/.gitattributes"} {
+	for _, file := range []string{
+		"", "../outside", ".git/HEAD", ".github/workflows/run.yml", configPath, ".GitHub/actions/action.yaml", "x/.gitattributes",
+		"src/.GitModules", "lib/.github/actions/foo", ".circleci/config.yml", ".GitLab-ci.yml", ".buildkite/hooks/check",
+		"azure-pipelines.yaml", "ci/pipeline.yml", "Jenkinsfile", "docs/CODEOWNERS", "CodeOwners", "lib/OWNERS",
+		"Makefile", "lib/GNUmakefile", "tools/Makefile.inc", "docker/Dockerfile.prod", "lib/build.gradle.kts",
+		"rust/build.rs", "scripts/build.js", "scripts/publish.sh", "tool/PREBUILD.PS1", "subdir/CMakeLists.txt",
+	} {
 		p := proposal()
+		p.Ready = false
 		p.Files = map[string][]byte{file: []byte("x")}
 		if p.validate() == nil {
 			t.Errorf("accepted %q", file)
 		}
 	}
 	p := proposal()
+	for _, file := range []string{"src/builders.go", "docs/ownership.md", "package.json", "package-lock.json", "ci_test.go"} {
+		p.Files[file] = []byte("x")
+	}
+	if err := p.validate(); err != nil {
+		t.Fatal("blocked unrelated paths", err)
+	}
 	p.Files = nil
 	if p.validate() == nil {
 		t.Error("empty proposal")

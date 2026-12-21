@@ -35,6 +35,8 @@ func releases(st State, now time.Time) releaseQueue {
 		switch {
 		case !q.Fresh || p.SourceSHA != st.SHA:
 			p.Status, p.Reason = "held", "Refresh the repository inventory and rerun validation on the current revision."
+		case p.Scope == "core-library" && !r.coreEligible(&st, now):
+			p.Status, p.Reason = "held", "Refresh independent core-library verification."
 		case r.Validation == nil || !r.Validation.Passed || r.Validation.SourceSHA != st.SHA || p.ValidationDigest == "" || p.ValidationDigest != r.Validation.Digest || len(p.FilesDigest) != 64 || r.Evidence != "fix-validated" || r.Impact.Blocked:
 			p.Status = "held"
 			if p.Reason == "" {

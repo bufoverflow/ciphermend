@@ -19,6 +19,7 @@ import (
 
 	"github.com/bufoverflow/ciphermend/internal/config"
 	"github.com/bufoverflow/ciphermend/internal/forge"
+	"github.com/bufoverflow/ciphermend/internal/gates"
 	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
@@ -41,6 +42,8 @@ type Settings struct {
 	Grants     []Grant                  `json:"repositories"`
 }
 type Grant struct {
+	CoreVerifier  string `json:"core_verifier_key,omitempty"`
+	CoreEvidence  string `json:"core_evidence_file,omitempty"`
 	Goals         string `json:"goals_file,omitempty"`
 	goals         []repair.Goal
 	ID            int64        `json:"id"`
@@ -82,6 +85,7 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
+	Core           *gates.Report       `json:"core_gates,omitempty"`
 	Release        *repair.ReleasePlan `json:"release_plan,omitempty"`
 	Program        string              `json:"generated_program,omitempty"`
 	Recommendation *repair.Guidance    `json:"recommendation,omitempty"`
@@ -319,7 +323,8 @@ func (s *Service) Start(ctx context.Context) {
 			}
 			due := !st.NextReview.IsZero() && !st.NextReview.After(now)
 			reset := st.Deferred && now.Format("2006-01") != st.LastReview.UTC().Format("2006-01")
-			if len(st.Pending) == 0 && !due && !reset {
+			expired := g.Publish && st.reviewExpired(now)
+			if len(st.Pending) == 0 && !due && !reset && !expired {
 				continue
 			}
 			e = s.update(id, func(cur *State) error {
@@ -329,6 +334,9 @@ func (s *Service) Start(ctx context.Context) {
 				if due {
 					cur.enqueue("scheduled")
 					cur.NextReview = cur.Config.Reviews.Deep.Next(now)
+				}
+				if expired {
+					cur.enqueue("review-expired")
 				}
 				if reset {
 					cur.enqueue("budget-reset")
