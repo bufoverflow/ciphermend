@@ -40,6 +40,7 @@ type RegistryRef struct {
 	Expires    time.Time `json:"expires"`
 }
 type Report struct {
+	Decisions         []Decision     `json:"decisions,omitempty"`
 	Registry          *RegistryRef   `json:"registry,omitempty"`
 	Uses              []Use          `json:"uses"`
 	Dependencies      []Dependency   `json:"dependencies"`

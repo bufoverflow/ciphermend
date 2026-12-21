@@ -17,6 +17,19 @@
       "type": "integer",
       "const": 1
     },
+    "library-upgrades": {
+      "type": "string",
+      "enum": ["auto", "always", "never"],
+      "default": "auto",
+      "description": "In auto mode, leave root Go or npm dependency upgrades to a matching Dependabot configuration. Always and never explicitly override overlap detection. All other eligibility checks still apply."
+    },
+    "max-replacement-bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807,
+      "default": 0,
+      "description": "Maximum registry size in bytes for a proposed replacement. Zero disables this size limit."
+    },
     "execution": {
       "type": "object",
       "additionalProperties": false,

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 )
 
 type Recipe struct {
+	Policy        *PolicyBinding       `json:"policy,omitempty"`
 	ID            string               `json:"id"`
 	Title         string               `json:"title"`
 	Scope         string               `json:"scope"`
@@ -47,6 +49,7 @@ type Recipe struct {
 	Private       bool                 `json:"private,omitempty"`
 }
 type Candidate struct {
+	Policy                              *inventory.Decision
 	copyView                            bool
 	Goal                                *Goal
 	site                                *digestSite
@@ -121,6 +124,9 @@ func validateRecipes(recipes []Recipe) error {
 		if r.ID == "" || seen[r.ID] || r.Title == "" || !validRecipePaths(r) || len(r.SHA) != 64 || len(r.Replacement)+len(r.Test) > 1<<20 || r.Basis == "" || r.Compatibility == "" || r.Recovery == "" {
 			return errors.New("incomplete or unsafe repair recipe")
 		}
+		if b := r.Policy; b != nil && (b.Advisory == "" || b.Replacement == "" || b.Occurrence == "" || r.Signature != nil || r.Private) {
+			return errors.New("invalid public registry binding")
+		}
 		if r.Signature != nil || r.Mechanism == "signature-migration" {
 			if r.Mechanism != "signature-migration" || r.Scope != "integration" || r.Signature == nil || !r.Signature.Valid() ||
 				r.Runtime != "node" || path.Ext(r.Path) != ".mjs" || path.Ext(r.TestPath) != ".mjs" || path.Dir(r.TestPath) != path.Dir(r.Path) ||
@@ -158,6 +164,7 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 	}
 	var out []Candidate
 	targets := map[string]int{}
+	ownership := map[string]bool{}
 	for _, f := range report.Findings {
 		if !f.Substantiated || f.Fixed == "" || !c.Includes(f.Path) {
 			continue
@@ -168,6 +175,12 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 		case f.RuleID == "osv-npm-crypto" && f.Path == "package-lock.json" && c.Includes("package.json"):
 			runtime, ecosystem = c.Validation.JavaScript, "npm"
 		default:
+			continue
+		}
+		if _, ok := ownership[ecosystem]; !ok {
+			ownership[ecosystem] = c.AllowsUpgrade(root, ecosystem)
+		}
+		if !ownership[ecosystem] {
 			continue
 		}
 		files, err := inventory.Upgrade(root, f)
@@ -218,6 +231,10 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 			report.Gaps = append(report.Gaps, "Regression path unavailable for recipe "+r.ID)
 			continue
 		}
+		decision, ok := bindPolicy(report, c, r, src)
+		if !ok {
+			continue
+		}
 		desc := r.Compatibility
 		if r.Signature != nil {
 			if c.Validation.JavaScript != "node" {
@@ -235,8 +252,14 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 			desc += " Residual exposure: " + r.Residual + ". Remove when: " + r.RemoveWhen
 		}
 		f := inventory.Finding{ID: "recipe-" + r.ID, RuleID: r.ID, Path: r.Path, Scope: r.Scope, Mechanism: r.Mechanism, Title: r.Title, Description: desc, Evidence: r.Basis}
+		if decision != nil {
+			f.ID = decision.ID
+			f.RuleID = decision.Advisory
+			f.Evidence = decision.Source + " " + r.Basis
+			f.Substantiated = true
+		}
 		report.Findings = append(report.Findings, f)
-		item := Candidate{Finding: f, Regression: r.Regression, Files: map[string][]byte{r.Path: []byte(r.Replacement), r.TestPath: []byte(r.Test)}, Compatibility: desc, Recovery: r.Recovery, Private: r.Private}
+		item := Candidate{Policy: decision, Finding: f, Regression: r.Regression, Files: map[string][]byte{r.Path: []byte(r.Replacement), r.TestPath: []byte(r.Test)}, Compatibility: desc, Recovery: r.Recovery, Private: r.Private}
 		item.Signature = r.Signature
 		if r.Runtime != "" {
 			item.TestPath, item.Runtime = r.TestPath, r.Runtime
@@ -248,6 +271,23 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 		}
 		out = append(out, item)
 	}
+	// Preserve registry priority including deadlines, then retain existing order.
+	rank := map[string]int{}
+	for i, d := range report.Decisions {
+		rank[d.ID] = i
+	}
+	slices.SortStableFunc(out, func(a, b Candidate) int {
+		if a.Policy == nil && b.Policy == nil {
+			return 0
+		}
+		if a.Policy == nil {
+			return 1
+		}
+		if b.Policy == nil {
+			return -1
+		}
+		return rank[a.Policy.ID] - rank[b.Policy.ID]
+	})
 	if len(out) > 0 {
 		hints, err := impact.Scan(root, c.Includes)
 		if err != nil {

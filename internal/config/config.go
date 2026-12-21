@@ -61,8 +61,10 @@ type Limits struct {
 	Artifact *int64   `yaml:"artifact_growth_bytes" json:"artifact_growth_bytes,omitempty"`
 }
 type Config struct {
-	Version   int `yaml:"version" json:"version"`
-	Execution struct {
+	Version             int    `yaml:"version" json:"version"`
+	LibraryUpgrades     string `yaml:"library-upgrades" json:"library-upgrades"`
+	MaxReplacementBytes int64  `yaml:"max-replacement-bytes" json:"max-replacement-bytes"`
+	Execution           struct {
 		Backend string `yaml:"backend" json:"backend"`
 	} `yaml:"execution" json:"execution"`
 	Model struct {
@@ -98,6 +100,7 @@ type Config struct {
 
 func Defaults() Config {
 	var c Config
+	c.LibraryUpgrades = "auto"
 	c.Reviews.Deep = Deep{true, "0 9 * * 1", "UTC"}
 	c.Reviews.Push = true
 	c.Reviews.Advisory = true
@@ -122,7 +125,7 @@ func inspect(n *yaml.Node, depth int) error {
 				return errors.New("keys must be strings")
 			}
 			switch k.Value {
-			case "version", "open_limit", "artifact_growth_bytes":
+			case "version", "open_limit", "artifact_growth_bytes", "max-replacement-bytes":
 				if v.Tag != "!!int" {
 					return errors.New("expected integer")
 				}
@@ -133,7 +136,7 @@ func inspect(n *yaml.Node, depth int) error {
 				if _, err := time.Parse(time.RFC3339, v.Value); err != nil {
 					return err
 				}
-			case "cron", "timezone", "backend", "profile", "javascript", "mode", "reason", "finding_id", "rule_id":
+			case "cron", "timezone", "backend", "profile", "javascript", "mode", "reason", "finding_id", "rule_id", "library-upgrades":
 				if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
 					return errors.New("expected nonempty string")
 				}
@@ -183,6 +186,14 @@ func Parse(data []byte) (Config, error) {
 	}
 	if _, err := c.Budget.Monthly.Nanos(); err != nil {
 		return c, err
+	}
+	switch c.LibraryUpgrades {
+	case "auto", "always", "never":
+	default:
+		return c, errors.New("library-upgrades must be auto, always or never")
+	}
+	if c.MaxReplacementBytes < 0 {
+		return c, errors.New("max-replacement-bytes must be nonnegative")
 	}
 	if _, err := c.Reviews.Deep.Schedule(); err != nil {
 		return c, err

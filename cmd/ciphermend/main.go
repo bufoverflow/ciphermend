@@ -193,7 +193,9 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 		if !time.Now().Before(reg.Expires) {
 			return errors.New("registry expired during scan")
 		}
-		report.Registry = &inventory.RegistryRef{Generation: reg.Generation, Digest: reg.Digest, Expires: reg.Expires}
+		if err := report.ApplyRegistry(reg, time.Now().UTC(), c.MaxReplacementBytes); err != nil {
+			return err
+		}
 	}
 	if *format == "cbom" || *format == "sarif" {
 		encode := inventory.CBOM

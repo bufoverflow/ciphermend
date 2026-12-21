@@ -23,6 +23,7 @@ const (
 )
 
 type Registry struct {
+	stamp [32]byte
 	Payload
 	Digest string `json:"digest"`
 }
@@ -143,7 +144,7 @@ func Verify(data []byte, publicKey string, now time.Time) (*Registry, error) {
 		return nil, errExpired
 	}
 	sum := sha256.Sum256(msg)
-	return &Registry{Payload: p, Digest: hex.EncodeToString(sum[:])}, nil
+	return &Registry{Payload: p, Digest: hex.EncodeToString(sum[:]), stamp: sum}, nil
 }
 
 func (p Payload) valid() bool {
@@ -208,4 +209,14 @@ func validSource(raw string) bool {
 	}
 	u, err := url.Parse(raw)
 	return err == nil && len(u.Host) <= 253 && dnsName.MatchString(u.Host)
+}
+
+// Verified rejects a reconstructed or mutated registry. Only Verify and Load
+// create the in-process stamp. The caller must also check expiry at use time.
+func (r *Registry) Verified() bool {
+	if r == nil {
+		return false
+	}
+	sum := sha256.Sum256(r.SigningBytes())
+	return sum == r.stamp && r.Digest == hex.EncodeToString(sum[:])
 }

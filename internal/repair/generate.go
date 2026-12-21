@@ -226,7 +226,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			return nil, invalidGoal
 		}
 		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
-		if c.Validation.JavaScript != "node" || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
+		if requiresBinding(r, g.Path) || c.Validation.JavaScript != "node" || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
 			continue
 		}
 		if _, err := dir.Lstat(test); !errors.Is(err, os.ErrNotExist) {

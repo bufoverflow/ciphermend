@@ -114,7 +114,9 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	if err != nil {
 		return err
 	}
-	report.Registry = ref
+	if err := report.ApplyRegistry(reg, time.Now().UTC(), c.MaxReplacementBytes); err != nil {
+		return err
+	}
 	candidates, err := repair.Plan(root, c, &report, g.recipes)
 	if err != nil {
 		return err
@@ -293,6 +295,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if !s.live(st) {
 			return errRevoked
 		}
+		if d := p.Policy; d != nil && (!d.Verified() || st.Report.Registry == nil || d.RegistryDigest != st.Report.Registry.Digest || d.MaxBytes != c.MaxReplacementBytes || repair.Digest(files) != repair.Digest(p.Files)) {
+			return errors.New("unverified policy transition")
+		}
 		if !s.registryCurrent(st.Report.Registry) {
 			return errors.New("registry changed during review")
 		}
@@ -304,6 +309,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			return forge.ErrStale
 		}
 		body := fmt.Sprintf("**Scope** %s · **Mechanism** %s · **Evidence** %s\n\n%s\n\nEvidence basis: %s\n\nBaseline: `%s`. Validation profile: `%s`.", f.Scope, f.Mechanism, rec.Evidence, f.Description, f.Evidence, st.SHA, job.Profile())
+		if d := p.Policy; d != nil {
+			body += fmt.Sprintf("\n\n[Registry advisory %s](%s) · occurrence `%s` · priority %s · approved transition `%s` to `%s`.", d.Advisory, d.Source, d.Occurrence, d.Priority, d.Algorithm, d.Replacement)
+		}
 		if ref := st.Report.Registry; ref != nil {
 			body += fmt.Sprintf("\n\nRegistry generation %d, digest `%s`.", ref.Generation, ref.Digest)
 		}

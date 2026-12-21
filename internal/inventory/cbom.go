@@ -74,6 +74,10 @@ func CBOM(r Report) ([]byte, error) {
 		}
 		add(c)
 	}
+	occurrenceLinks := make(map[string][]string)
+	for d := range r.confirmedDecisions {
+		occurrenceLinks[d.Occurrence] = append(occurrenceLinks[d.Occurrence], d.ID)
+	}
 	omittedHeaders := 0
 	for _, u := range r.Uses {
 		if u.Provider == "PEM" || u.Language == "Key material" {
@@ -90,6 +94,11 @@ func CBOM(r Report) ([]byte, error) {
 		if u.ID != "" {
 			c.Ref = u.ID
 			c.Properties = append(c.Properties, prop("occurrence-id", u.ID))
+			ids := occurrenceLinks[u.ID]
+			slices.Sort(ids)
+			for _, id := range slices.Compact(ids) {
+				c.Properties = append(c.Properties, prop("finding-id", id))
+			}
 		}
 		if u.Algorithm != "" {
 			c.Name = u.Algorithm

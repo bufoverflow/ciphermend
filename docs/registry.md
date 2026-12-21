@@ -23,3 +23,19 @@ bin/ciphermend scan -root examples/javascript \
 ```
 
 The operator owns two-person review and signing. One valid signature authenticates the release. A publisher key cannot attest independent core checks unless explicitly reused as a verifier key, which operators must avoid.
+
+## From advisory to repair
+
+The scanner evaluates signed advisories against stable inventory occurrences. Inspect `inventory.decisions` for the evidence source, selection, priority, deadline, impact radius, context requirement and rejection reasons. An observation can have unknown intent. The system does not infer a security use from a hash call. Reports need review, withdrawals leave the active plan, and a due deadline moves work into the urgent queue. A confirmed issue without an eligible implementation produces a design recommendation.
+
+A candidate must preserve both signed policy ranks, have a language approval, have no active advisory against its target and meet `max-replacement-bytes` when configured. A zero limit means no configured cap. A missing estimate fails a positive cap. These ratings and size estimates come from the registry maintainer. They are inputs to planning, separate from validation measurements.
+
+For a reviewed code change, add a `policy` object to the operator's source-hash-pinned recipe. Use the actual occurrence and approved target from the plan. The following values are illustrative.
+
+```json
+{"policy":{"advisory":"EXAMPLE-001","occurrence":"CP-ABCDEFGHIJ","replacement":"SHA-512"}}
+```
+
+The operator confirms the intended use, including any unknown context, when authorizing the recipe. It remains inactive until the matching signed advisory is confirmed. Ciphermend reparses the replacement, checks that the expected algorithm count goes down by one and its approved replacement goes up by one, and requires normal regression evidence. A changed source hash, policy, occurrence or unrelated algorithm count blocks the edit. Protocol and stored-format changes need a separate staged migration. Unbound edits in files covered by confirmed advisories are deferred. Registry updates cannot introduce executable content.
+
+Set `library-upgrades` to `auto` (default), `always` or `never`. Automatic mode defers root package updates covered by Dependabot. Unsupported ownership settings also defer edits. Package findings remain visible. The CLI SARIF export includes live, confirmed public registry matches and supported OSV findings only.
