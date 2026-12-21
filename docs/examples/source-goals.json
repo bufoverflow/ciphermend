@@ -1,0 +1,11 @@
+[
+  {
+    "path": "checksum.mjs",
+    "original_sha256": "0ae867f06bfc9b0a052d916c969a6e3586244b42984954e8a30d82c70c7f8e82",
+    "export": "checksum",
+    "algorithm": "sha384",
+    "encoding": "base64url",
+    "kind": "js-source-patch",
+    "require_model": true
+  }
+]

@@ -73,6 +73,8 @@ func Recommend(p Candidate, report inventory.Report, modelState, note string) Gu
 		g.Focus = "Confirm partial views and whole buffers, and identify consumers of stored digests."
 		if modelState == "program_accepted" {
 			g.ModelRole = "proposed a validated digest operation sequence"
+		} else if p.SourcePatch() && modelState == "source_accepted" {
+			g.ModelRole = "wrote the JavaScript function body for this repository"
 		}
 	case p.Signature != nil && p.Signature.Valid():
 		g.Sources = []string{"https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4", "https://csrc.nist.gov/pubs/fips/205/final"}

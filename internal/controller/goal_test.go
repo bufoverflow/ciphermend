@@ -39,7 +39,7 @@ func TestModelFindingCap(t *testing.T) {
 	s.C.Profiles = map[string]model.Profile{g.Profile: {Name: "no-call"}}
 	st.modelFindings = 10
 	var rec Record
-	if s.modelReview(t.Context(), g, &st, repair.Candidate{Goal: &g.goals[0]}, &rec) || rec.ModelState != "run_limit" {
+	if s.modelReview(t.Context(), g, &st, &repair.Candidate{Goal: &g.goals[0]}, &rec) || rec.ModelState != "run_limit" {
 		t.Fatal(rec.ModelState)
 	}
 }

@@ -5,7 +5,7 @@ Use `offline` as both the installation grant's `profile` and the repository's
 `'0.00'` to prohibit paid requests. The local `scan` and `validate` commands
 never call a model.
 
-Every adapter accepts three types of input. An advisory review sends the public
+All adapters support structured requests. An advisory review sends the public
 advisory ID, supported Go module or npm package, current version and proposed
 version. An operator-approved signature migration sends only four fixed fields.
 
@@ -34,8 +34,9 @@ Only exact decisions are cached. Extra text, whitespace or operations cause
 the gateway to discard the answer while accounting for any verified charge.
 The controller checks the proposal against the original contract locally.
 
-Ciphermend sends no repository name, source, logs,
-recipe text, keys or previous completions. Model output cannot run tools, supply
+The standard adapters receive no repository name, source, logs,
+recipe text, keys or previous completions. The optional local source mode
+described below adds the two bindings and a normalized expression. Model output cannot run tools, supply
 verification evidence or authorize publication.
 
 ## Register a profile
@@ -276,15 +277,16 @@ The controller combines the response with locally indexed uses, callers and capa
 
 ## Generated programs and independent contract review
 
-An optional `require_model` on an operator goal requires two independently billed requests. The first chooses an approved typed operation. The second compares that operation with its declared algorithm and encoding using a fresh prompt and no conversation history. Each request has a separate idempotency key and reservation in the same repository budget. Both may use the configured model. No source, file paths, keys, tests, patch or model prose are passed to the second request.
+Setting `require_model` on an operator goal requires two separately metered requests. The first chooses an approved typed operation or, in the local source mode, writes a function body whose data flow is checked and summarized locally. The second compares that operation with its declared algorithm and encoding using a fresh prompt and no conversation history. Each request has a separate idempotency key and reservation in the same repository budget. Both may use the configured model. No source, file paths, keys, tests, patch or model prose are passed to the second request.
 
 A refusal, fallback, missing reservation, disagreement or malformed program stops the proposal. The controller limits model work to ten findings per review. Deterministic work can continue. The typed comparison is limited to the declared operations. A validated change still needs isolated regression evidence and core work still needs independent signed verification.
 
-Two source-bound goal families are available.
+The following source-bound goals are available.
 
 | Contract | Approved operation | Independent evidence |
 | --- | --- | --- |
 | [JavaScript digest](examples/goals.json) | Digest only the requested byte view, optionally copying it | Exact output checks on empty, partial and non-ASCII inputs plus operation benchmarks |
+| [JavaScript source](examples/source-goals.json) | Write statements within one pinned digest function | Source data flow, independently generated regression, isolated tests, exact file digest and reference operation measurements |
 | [Go authentication tag](examples/rawtag-goal.json) | Return the raw HMAC-SHA-256 bytes required by the pinned API | Published known answers and separate core verification |
 
 Keep these files outside the target checkout. An unrecognized source shape produces no automatic edit. The local CLI can preview deterministic proposals without contacting a provider.
@@ -292,3 +294,23 @@ Keep these files outside the target checkout. An unrecognized source shape produ
 ```sh
 bin/ciphermend scan -root examples/interop -goals docs/examples/rawtag-goal.json
 ```
+
+## Repository-specific JavaScript source edits
+
+An operator opts in with [a pinned goal](examples/source-goals.json) outside the target repository. Set `kind` to `js-source-patch`, `require_model` to true, and the original file SHA-256, path, export, digest and encoding to the reviewed values. Use a private repository with Node.js validation and the existing controller. Both the installation and repository must select a funded model profile. The local CLI lists this goal as needing review. Offline validation exits unsuccessfully because it has no model result to test.
+
+Configure an explicit `metered` adapter on HTTPS at the literal address `127.0.0.1`, with a trusted local certificate and a dedicated credential. Keep the meter and inference engine isolated from external services and the checkout. The controller rejects other routes and redirects. A loopback address alone cannot prevent a misconfigured meter from forwarding requests. Deploy a trusted meter and disable model network access.
+
+The source plan recognizes one named exported function in a Node.js `.mjs` module with a named `createHash` import from `node:crypto`. Other named helper functions may share the file. The target takes a single byte view and returns a chained digest over its backing buffer. The operator approves the exact source revision. An unsupported shape or stale pin produces no edit.
+
+The first metered request contains this form of context. The parser reconstructs it without forwarding surrounding comments, paths, helpers, tests or other file contents.
+
+```json
+{"task":"js-source-patch","algorithm":"sha384","encoding":"base64url","input":"uint8array","factory":"makeDigest","param":"input","expression":"makeDigest('sha384').update(new Uint8Array(input.buffer)).digest('base64url')"}
+```
+
+The response uses the metered envelope above. Its `note` contains either `DEFER` or a JavaScript function body of at most 1,024 ASCII bytes, using spaces and LF for whitespace. The model can choose local names and write const declarations, separate updates or chained expressions. The [source checker](../internal/sourcepatch/check.go) verifies one approved hash, one update using the selected view, and one returned digest in the authorized encoding. It can also validate a snapshot or a view constructed from matching buffer, offset and length. No dynamic access, loops, arbitrary calls, comments or additional files are allowed.
+
+The controller replaces only the original return statement, reparses the module and sends a separate, source-free comparison request about the resulting data flow. This checks contract fields only. The same model can handle both requests. The controller generates the regression independently in Go, checks baseline failure and candidate success in an isolated worker and binds both file digests to the validation result. Operation benchmarks use a synthetic reference workload for the recognized view or copy behavior. They do not time arbitrary model code. Invalid source, a declined review or validation failure cannot select a template or publish the rejected body.
+
+Protect the ledger and checkpoints as repository data. A validated body can be retained there for replay. Review status carries the proposed source digest, and the PR diff contains the edited source. Replays revalidate the cached body and still require fresh worker evidence.

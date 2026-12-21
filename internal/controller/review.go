@@ -323,7 +323,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			return err
 		}
 	}
-	accepted := p.Private || s.modelReview(ctx, g, st, p, rec)
+	accepted := p.Private || s.modelReview(ctx, g, st, &p, rec)
 	recommendation := repair.Recommend(p, st.Report, rec.ModelState, rec.ModelNote)
 	rec.Recommendation = &recommendation
 	if !accepted {
@@ -332,11 +332,6 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		return nil
 	}
 	if p.Goal != nil && p.Goal.RequireModel {
-		var err error
-		p, err = p.WithProgram(rec.Program)
-		if err != nil {
-			return err
-		}
 		job = p.Job(g.ID, st.SHA, image, c)
 	}
 	if f.Scope == "core-library" {
@@ -382,6 +377,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		}
 		if rec.ContractReview != "" {
 			body += "\n\nIndependent typed contract review: `" + rec.ContractReview + "`."
+		}
+		if p.SourcePatch() {
+			body += "\n\nModel-authored JavaScript source SHA-256 `" + repair.Hash(p.Files[p.Goal.Path]) + "`. Only the pinned function was editable. Ciphermend generated the tests independently."
 		}
 		if rec.ModelState != "" {
 			body += "\n\nModel review status `" + rec.ModelState + "`."
@@ -480,7 +478,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	rec.Validation = &result
 	if !valid {
 		rec.Reason = "The isolated validation profile was unavailable or its required checks did not pass."
-		if c.PRs.Drafts && f.Substantiated && runErr == nil {
+		if c.PRs.Drafts && f.Substantiated && runErr == nil && !p.SourcePatch() {
 			if err := publish(p.Files, false); err != nil {
 				return err
 			}

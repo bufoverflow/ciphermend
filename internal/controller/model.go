@@ -9,8 +9,8 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/repair"
 )
 
-// Key the paid decision by the inputs it actually uses. Neither the source,
-// the call graph nor this installation's credential goes into the prompt.
+// Key the model decision by the inputs it actually uses. Neither the module,
+// the call graph nor this installation's credential goes into a hosted prompt.
 // An incomplete graph conservatively binds a migration decision to this HEAD.
 func reviewKey(g Grant, profile model.Profile, st *State, p repair.Candidate, data map[string]string) string {
 	parts := []any{model.ReviewVersion, g.Installation, g.ID, g.Profile, profile, data, p.Finding.Sources}
@@ -39,9 +39,11 @@ func reviewKey(g Grant, profile model.Profile, st *State, p repair.Candidate, da
 	return repair.Digest(parts)
 }
 
-// A required model must return a typed program or an approved migration decision.
-// No model content becomes a patch, measurement or grant of publication rights.
-func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.Candidate, rec *Record) bool {
+// Only replace a candidate after its required model checks succeed.
+// The protected ledger retains accepted bodies for replay. The status
+// record carries only the source digest.
+func (s *Service) modelReview(ctx context.Context, g Grant, st *State, target *repair.Candidate, rec *Record) bool {
+	p := *target
 	required := p.Signature != nil && p.Signature.RequireModel || p.Goal != nil && p.Goal.RequireModel
 	f := p.Finding
 	if !required && f.Advisory == "" {
@@ -62,7 +64,7 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 	rec.RequestedModel = profile.Name
 	data := map[string]string{"module": f.Package, "from": f.Current, "to": f.Fixed, "advisory": f.Advisory}
 	if required && p.Goal != nil {
-		data = p.Goal.Metadata()
+		data = p.ModelMetadata()
 	} else if required {
 		data = p.Signature.Metadata()
 	}
@@ -85,10 +87,18 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 	case err != nil:
 		rec.ModelState = "provider_unavailable"
 	case required && p.Goal != nil:
-		if proposed, err := p.WithProgram(response.Note); err == nil && !response.Investigation {
-			// A separate request sees only the approved contract and typed program.
+		var proposed repair.Candidate
+		program, kind := response.Note, data["task"]
+		if p.SourcePatch() {
+			proposed, program, err = p.WithSource(response.Note)
+			kind = "digest-patch"
+		} else {
+			proposed, err = p.WithProgram(program)
+		}
+		if err == nil && !response.Investigation {
+			// A separate request sees only the contract and the checked data flow.
 			// Its reply cannot substitute for a regression or signed core evidence.
-			meta := map[string]string{"task": "verify-contract", "kind": data["task"], "program": response.Note, "algorithm": data["algorithm"], "encoding": data["encoding"]}
+			meta := map[string]string{"task": "verify-contract", "kind": kind, "program": program, "algorithm": data["algorithm"], "encoding": data["encoding"]}
 			checkKey := reviewKey(g, profile, st, proposed, meta)
 			verdict, e := gateway.Review(ctx, g.ID, limit, checkKey, meta)
 			if e != nil || verdict.Investigation || verdict.Note != "CONTRACT_MATCH" {
@@ -111,8 +121,14 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 				return false
 			}
 			rec.ContractReview = "match"
-			rec.Program = response.Note
-			rec.ModelState = "program_accepted"
+			*target = proposed
+			if p.SourcePatch() {
+				rec.Program = "JS-SHA256|" + repair.Hash(proposed.Files[p.Goal.Path])
+				rec.ModelState = "source_accepted"
+			} else {
+				rec.Program = program
+				rec.ModelState = "program_accepted"
+			}
 			return true
 		}
 		rec.ModelState = "generation_deferred"

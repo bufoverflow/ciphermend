@@ -100,6 +100,13 @@ func reviewInput(raw []byte) (data []byte, prompt string, err error) {
 	if !unambiguous(raw) || json.Unmarshal(raw, &m) != nil {
 		return nil, "", errors.New("invalid model metadata")
 	}
+	if m["task"] == "js-source-patch" {
+		if !validSourceInput(m) {
+			return nil, "", errors.New("invalid source patch metadata")
+		}
+		data, err = json.Marshal(m)
+		return data, sourceInstruction, err
+	}
 	if validContractInput(m) {
 		data, err = json.Marshal(m)
 		return data, contractInstruction, err
@@ -123,7 +130,7 @@ func reviewInput(raw []byte) (data []byte, prompt string, err error) {
 }
 
 // The caller still checks the proposal against the precise local contract.
-func (r Response) validDecision(prompt string) bool {
+func (r Response) validDecision(prompt string, metadata, raw []byte) bool {
 	if prompt == instruction {
 		return r.Note != "" && len(r.Note) <= 2000
 	}
@@ -131,6 +138,8 @@ func (r Response) validDecision(prompt string) bool {
 		return false
 	}
 	switch prompt {
+	case sourceInstruction:
+		return validSourceDecision(r, metadata, raw)
 	case migrationInstruction:
 		return r.Note == ProposeDualVerify || r.Note == DeferMigration
 	case digestInstruction:
@@ -160,6 +169,17 @@ func (r route) err() error {
 	return nil
 }
 
+func fallbackNotice(values []string) bool {
+	for _, v := range values {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "", "false", "0", "none":
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func (p Profile) inspectRoute(headers http.Header, raw []byte) route {
 	var w struct {
 		Model    string
@@ -174,14 +194,8 @@ func (p Profile) inspectRoute(headers http.Header, raw []byte) route {
 		}
 	}
 	r := route{}
-	if p.FallbackHeader != "" {
-		for _, v := range headers.Values(p.FallbackHeader) {
-			switch strings.ToLower(strings.TrimSpace(v)) {
-			case "", "false", "0", "none":
-			default:
-				r.Outcome = "routed"
-			}
-		}
+	if p.FallbackHeader != "" && fallbackNotice(headers.Values(p.FallbackHeader)) {
+		r.Outcome = "routed"
 	}
 	if json.Unmarshal(raw, &w) != nil {
 		r.Outcome = "routed"

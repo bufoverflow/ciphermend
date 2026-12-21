@@ -263,3 +263,15 @@ func TestSARIFScanOnly(t *testing.T) {
 		t.Fatal("validation accepted scan-only output")
 	}
 }
+
+func TestSourcePatchCLIRequiresController(t *testing.T) {
+	for _, action := range []string{"scan", "validate"} {
+		var out bytes.Buffer
+		err := execute(t.Context(), []string{action, "-root", "../../examples/generation",
+			"-config", "../../examples/generation/.github/ciphermend.yml", "-goals", "../../docs/examples/source-goals.json"}, &out)
+		if (err != nil) != (action == "validate") || !strings.Contains(out.String(), "Source generation requires the controller") ||
+			strings.Contains(out.String(), "makeDigest") || strings.Contains(out.String(), "files_digest") {
+			t.Fatalf("offline %s claimed a source patch or exposed context: %v", action, err)
+		}
+	}
+}

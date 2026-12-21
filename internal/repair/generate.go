@@ -43,7 +43,11 @@ func (g Goal) valid() bool {
 	if g.Kind == "go-raw-tag" {
 		return err == nil && len(g.SHA) == 64 && g.Algorithm == "hmac-sha256" && g.Encoding == "raw" && regexp.MustCompile(`^[A-Z][a-zA-Z0-9_]{0,79}$`).MatchString(g.Export) && regexp.MustCompile(`^([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.go$`).MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go") && len(g.Path) <= 512
 	}
-	if g.Kind != "" && g.Kind != "digest-patch" {
+	if g.Kind == JSSourcePatch {
+		if !g.RequireModel {
+			return false
+		}
+	} else if g.Kind != "" && g.Kind != "digest-patch" {
 		return false
 	}
 	return err == nil && len(g.SHA) == 64 && worker.ValidJSSourcePath(g.Path) && path.Ext(g.Path) == ".mjs" &&
@@ -80,6 +84,7 @@ func LoadGoals(b []byte) ([]Goal, error) {
 
 type digestSite struct {
 	prefix, suffix, param, constructor string
+	expression                         string
 }
 
 // Only a single, pure digest return can be replaced. Do not erase checks,
@@ -94,7 +99,7 @@ func locateDigest(src []byte, g Goal) (site *digestSite) {
 		return nil
 	}
 	p, err := parser.ParseFile(nil, "", src, 0, parser.IsModule, parser.WithDisableSourceMaps)
-	if err != nil || len(p.Body) != 2 {
+	if err != nil || len(p.Body) < 2 || (g.Kind != JSSourcePatch && len(p.Body) != 2) {
 		return nil
 	}
 	imp, ok := p.Body[0].(*js.ImportDeclaration)
@@ -113,7 +118,11 @@ func locateDigest(src []byte, g Goal) (site *digestSite) {
 	if ctor == "" {
 		ctor = "createHash"
 	}
-	exp, ok := p.Body[1].(*js.ExportDeclaration)
+	target := p.Body[1]
+	if g.Kind == JSSourcePatch {
+		target = sourceTarget(p.Body[1:], ctor, g.Export)
+	}
+	exp, ok := target.(*js.ExportDeclaration)
 	if !ok || exp.IsDefault || exp.HoistableDeclaration == nil || exp.HoistableDeclaration.FunctionDeclaration == nil {
 		return nil
 	}
@@ -141,13 +150,34 @@ func locateDigest(src []byte, g Goal) (site *digestSite) {
 	// Require a single expression and allow only the declared receiver and
 	// input view or backing store. Preserve all bytes outside the expression.
 	backing := regexp.QuoteMeta(param) + `\s*\.\s*buffer`
-	window := `(?:` + backing + `|new\s+Uint8Array\s*\(\s*` + backing + `\s*\))`
+	window := `(?:` + backing + `|(new)\s+Uint8Array\s*\(\s*` + backing + `\s*\))`
 	pat := `^` + regexp.QuoteMeta(ctor) + `\s*\(\s*['"]` + g.Algorithm + `['"]\s*\)\s*\.\s*update\s*\(\s*` +
 		window + `\s*\)\s*\.\s*digest\s*\(\s*['"]` + g.Encoding + `['"]\s*\)$`
-	if !regexp.MustCompile(pat).Match(src[start:end]) {
+	match := regexp.MustCompile(pat).FindSubmatchIndex(src[start:end])
+	if match == nil {
 		return nil
 	}
-	return &digestSite{string(src[:start]), string(src[end:]), param, ctor}
+	site = &digestSite{prefix: string(src[:start]), suffix: string(src[end:]), param: param, constructor: ctor}
+	if g.Kind == JSSourcePatch {
+		// Replace the return statement alone. Preserve surrounding comments,
+		// module helpers, imports, the function signature and the closing brace.
+		left, right := int(ret.Return)-1, int(fn.Body.RightBrace)-1
+		if left < 0 || left >= start || right < end || right >= len(src) ||
+			!returnPrefix.Match(src[left:start]) || !returnSuffix.Match(src[end:right]) {
+			return nil
+		}
+		window := param + ".buffer"
+		if match[2] >= 0 {
+			window = "new Uint8Array(" + window + ")"
+		}
+		site.expression = fmt.Sprintf("%s('%s').update(%s).digest('%s')", ctor, g.Algorithm, window, g.Encoding)
+		site.prefix = string(src[:left])
+		if i := bytes.IndexByte(src[end:right], ';'); i >= 0 {
+			end += i + 1
+		}
+		site.suffix = string(src[end:])
+	}
+	return site
 }
 
 // The oracle runs in Go. Expected values cannot be supplied by the planner.
@@ -182,7 +212,7 @@ func (p Candidate) WithProgram(program string) (Candidate, error) {
 		}
 		return p, nil
 	}
-	if g == nil || s == nil || !g.valid() {
+	if g == nil || s == nil || !g.valid() || g.Kind == JSSourcePatch {
 		return Candidate{}, invalidGoal
 	}
 	end := strings.ToUpper(g.Algorithm + "|" + g.Encoding)
@@ -197,6 +227,12 @@ func (p Candidate) WithProgram(program string) (Candidate, error) {
 		return Candidate{}, errors.New("program outside approved digest contract")
 	}
 	expr := fmt.Sprintf("%s('%s').update(%s).digest('%s')", s.constructor, g.Algorithm, value, g.Encoding)
+	p.Files = p.digestFiles(s.prefix + expr + s.suffix)
+	return p, nil
+}
+
+func (p Candidate) digestFiles(source string) map[string][]byte {
+	g := p.Goal
 	var test strings.Builder
 	fmt.Fprintf(&test, "import { %s as subject } from './%s'\n\nexport function TestDigestContract() {\n", g.Export, path.Base(g.Path))
 	for _, v := range [][]byte{{}, []byte("abc"), {0, 255, 128, 1}} {
@@ -204,8 +240,7 @@ func (p Candidate) WithProgram(program string) (Candidate, error) {
 		fmt.Fprintf(&test, "  if (subject(new Uint8Array([1, ...%s, 2]).subarray(1, %d)) !== '%s') return false\n", input, len(v)+1, g.oracle(v))
 	}
 	test.WriteString("  return true\n}\n")
-	p.Files = map[string][]byte{g.Path: []byte(s.prefix + expr + s.suffix), p.TestPath: []byte(test.String())}
-	return p, nil
+	return map[string][]byte{g.Path: []byte(source), p.TestPath: []byte(test.String())}
 }
 
 func toNumbers(data []byte) []int {
@@ -292,12 +327,14 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
 		p := Candidate{limits: c.Validation.Limits, Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
 			Compatibility: "Whole-buffer digests remain stable. Recompute cached digests of partial views.", Recovery: "Restore the earlier reader and affected cache entries together."}
-		p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))
-		if err != nil {
-			return nil, err
-		}
-		if bytes.Equal(p.Files[g.Path], data) {
-			continue
+		if g.Kind != JSSourcePatch {
+			p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Equal(p.Files[g.Path], data) {
+				continue
+			}
 		}
 		existing = append(existing, p)
 		r.Findings = append(r.Findings, f)

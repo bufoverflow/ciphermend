@@ -52,6 +52,7 @@ type Candidate struct {
 	limits                              config.Limits
 	Policy                              *inventory.Decision
 	copyView                            bool
+	sourceFilesDigest                   string
 	Goal                                *Goal
 	site                                *digestSite
 	Signature                           *migration.Signature
@@ -332,6 +333,13 @@ func (p Candidate) Key() string {
 func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Job {
 	l := c.Validation.Limits
 	j := worker.Job{ID: ID(), RepoID: repo, SourceSHA: sha, Image: image, Files: p.Files, Regression: p.Regression, Module: p.Finding.Package, From: p.Finding.Current, Version: p.Finding.Fixed, Limits: worker.Limits{LatencyPct: l.Latency, MemoryPct: l.Memory, ArtifactBytes: l.Artifact}}
+	if p.SourcePatch() {
+		// Do not give workers mutable aliases of the approved source or oracle.
+		j.Files = make(map[string][]byte, len(p.Files))
+		for path, data := range p.Files {
+			j.Files[path] = slices.Clone(data)
+		}
+	}
 	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
 	j.Signature = p.Signature
 	j.TagBench = p.Goal != nil && p.Goal.Kind == "go-raw-tag"
@@ -345,6 +353,10 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
+	if p.SourcePatch() && (p.sourceFilesDigest == "" || p.sourceFilesDigest != Digest(p.Files) ||
+		p.sourceFilesDigest != Digest(job.Files) || p.sourceFilesDigest != Digest(result.Files)) {
+		return false
+	}
 	if job.TagBench != (p.Goal != nil && p.Goal.Kind == "go-raw-tag") {
 		return false
 	}

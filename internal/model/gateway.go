@@ -316,6 +316,11 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 	if err != nil {
 		return reply, err
 	}
+	// Source-derived identifiers and expressions must never reach a hosted
+	// provider. Enforce the route before constructing a request or charging.
+	if prompt == sourceInstruction && !p.localMeter() {
+		return reply, errProfile
+	}
 	payload, quote, err := p.request(opID, data, prompt)
 	if err != nil {
 		return reply, err
@@ -356,7 +361,7 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 		}
 		stored := []byte(op.Answer)
 		if !unambiguous(stored) || json.Unmarshal(stored, &reply) != nil ||
-			reply.Operation != opID || reply.Model != p.Name || !reply.validDecision(prompt) {
+			reply.Operation != opID || reply.Model != p.Name || !reply.validDecision(prompt, data, stored) {
 			return Response{}, errors.New("invalid stored model decision")
 		}
 		reply.Charge = &op.Actual
@@ -381,16 +386,19 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 	if err != nil || res.StatusCode != 200 || len(raw) > 16384 {
 		return Response{}, ErrPending
 	}
-	return g.Ledger.finish(id, opID, p, prompt, quote, res.Header, raw)
+	return g.Ledger.finish(id, opID, p, prompt, quote, res.Header, data, raw)
 }
 
-func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote int64, headers http.Header, raw []byte) (Response, error) {
+func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote int64, headers http.Header, data, raw []byte) (Response, error) {
 	var reply Response
 	var err error
 	if !unambiguous(raw) {
 		return Response{}, ErrPending
 	}
 	r := p.inspectRoute(headers, raw)
+	if prompt == sourceInstruction && fallbackNotice(headers.Values("X-Model-Fallback")) {
+		r.Outcome = "routed"
+	}
 	var receipt *TokenReceipt
 	switch {
 	case r.Outcome == "routed" && (p.Chat != nil || p.Messages != nil):
@@ -422,7 +430,7 @@ func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote in
 	// An unusable generation may still be billable. Persist only the receipt
 	// and structured decision when a refusal or unexpected route occurs.
 	breach := *reply.Charge > quote || exceeded(p.Chat, p.Messages, receipt)
-	if !breach && reply.validDecision(prompt) && r.err() == nil {
+	if !breach && r.err() == nil && reply.validDecision(prompt, data, raw) {
 		normalized, _ = json.Marshal(reply)
 	}
 	if err = l.settle(id, opID, 1, *reply.Charge, string(normalized), receipt, r); err != nil {

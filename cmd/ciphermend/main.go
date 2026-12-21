@@ -249,6 +249,10 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 			item.State = "private_validation_required"
 		case p.Ignored(c, nil, time.Now()):
 			item.State = "suppressed"
+		case p.SourcePatch():
+			failed = failed || validate
+			item.State = "needs-review"
+			item.Reason = "Source generation requires the controller and a local model. No patch was produced."
 		case validate:
 			// The local identifier cannot authorize any GitHub mutation.
 			selectedImage := *image
