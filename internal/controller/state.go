@@ -44,9 +44,11 @@ type Settings struct {
 	Grants      []Grant                  `json:"repositories"`
 }
 type Grant struct {
-	AllowPrivate  bool  `json:"allow_private,omitempty"`
-	MirrorFor     int64 `json:"mirror_for,omitempty"`
-	MirrorID      int64 `json:"private_mirror_id,omitempty"`
+	Releases      bool   `json:"prepare_releases,omitempty"`
+	Severity      string `json:"release_severity,omitempty"`
+	AllowPrivate  bool   `json:"allow_private,omitempty"`
+	MirrorFor     int64  `json:"mirror_for,omitempty"`
+	MirrorID      int64  `json:"private_mirror_id,omitempty"`
 	cache         *inventory.SourceCache
 	CoreVerifier  string `json:"core_verifier_key,omitempty"`
 	CoreEvidence  string `json:"core_evidence_file,omitempty"`
@@ -91,6 +93,7 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
+	PrivateOnly    bool                `json:"private_destination,omitempty"`
 	Private        bool                `json:"private,omitempty"`
 	Upstream       string              `json:"upstream_draft,omitempty"`
 	AdvisoryID     string              `json:"draft_advisory_id,omitempty"`
@@ -121,7 +124,8 @@ type Record struct {
 	Delivery       forge.Delivery      `json:"delivery"`
 }
 type State struct {
-	Drafts            map[string]string `json:"advisory_deliveries,omitempty"`
+	Prepared          map[string]Prepared `json:"prepared_releases,omitempty"`
+	Drafts            map[string]string   `json:"advisory_deliveries,omitempty"`
 	modelFindings     int
 	InventoryAt       time.Time                `json:"inventory_at,omitzero"`
 	ID                int64                    `json:"id"`

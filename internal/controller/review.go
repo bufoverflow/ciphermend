@@ -129,6 +129,10 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	if err != nil {
 		return err
 	}
+	st.Status = "reconciliation_failed"
+	if err := s.prepareMerged(ctx, g, repo, root, sha, policy, st, now); err != nil {
+		return err
+	}
 	old := st.Records
 	st.Records = maps.Clone(old)
 	st.Deferred = false
@@ -202,7 +206,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		if !s.live(st) {
 			return errRevoked
 		}
-		rec := Record{Private: p.Private, Impact: p.Impact, Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
+		rec := Record{PrivateOnly: private, Private: p.Private, Impact: p.Impact, Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
 		rec.Basis = active[p.Key()]
 		for _, related := range p.Related {
 			rec.Related = append(rec.Related, related.ID)

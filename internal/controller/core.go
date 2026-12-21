@@ -14,6 +14,10 @@ import (
 // A missing, oversized or unreadable file means no independent approval.
 func coreReport(g Grant, st *State, key string, job worker.Job) *gates.Report {
 	subject := gates.Subject{Repository: g.ID, Base: st.SHA, Key: key, Files: repair.Digest(job.Files), Profile: job.Profile(), Image: job.Image, Policy: st.Policy}
+	return readCoreReport(g, subject)
+}
+
+func readCoreReport(g Grant, subject gates.Subject) *gates.Report {
 	var data []byte
 	if g.CoreEvidence != "" && g.CoreVerifier != "" {
 		if f, err := os.Open(g.CoreEvidence); err == nil {

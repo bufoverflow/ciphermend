@@ -176,7 +176,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 
 This release uses a single writer and a local bbolt database. Protect the volume and backups. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Plan for delivery and operation records to grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. The implementation has no multi-node failover or automatic history pruning.
 
-The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes and supports [opt-in draft release PRs](docs/github.md#opt-in-post-merge-preparation) for compatible libraries. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
 
 ## Development
 

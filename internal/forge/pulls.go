@@ -147,6 +147,7 @@ type pull struct {
 	Head, Base         side
 	Title, Body, State string
 	MergedAt           string `json:"merged_at"`
+	MergeSHA           string `json:"merge_commit_sha"`
 	Merged             bool
 	Draft              bool
 	Labels             []struct{ Name string }

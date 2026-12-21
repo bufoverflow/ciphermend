@@ -219,3 +219,13 @@ The Go generated tag fixture measures 1 KiB synthetic messages and reports encod
 ### Disclosure
 
 [Configure private investigations and mirror pairing](disclosure.md) before handling unpublished issues. Public repairs require substantiated public evidence. A private recipe requires an explicit private grant, a confirmed private destination and hosted validation. A model suggestion alone never authorizes public disclosure.
+
+### Opt-in post-merge preparation
+
+For an enrolled library with a compatible versioning convention, set `prepare_releases: true` and an operator-reviewed `release_severity` of `low`, `medium`, `high` or `critical` on its grant. The severity applies to every eligible release in that grant. Enable this only when the same value is appropriate. Provide repository advisory write permission and leave draft creation enabled.
+
+An urgent, ready core repair must have unexpired independent approval. When the next default branch review sees a new head, the controller verifies the exact merged bot PR, branch, source commit, tested tree and file contents. A webhook alone grants no authority. The merge or squash must still be the tip, with the validated base as first parent. A different merge shape, unrelated subsequent commit, ambiguous response, expired approval or changed policy cannot trigger a release.
+
+The supported convention is one `major.minor.patch` line (optional `v`) in root `VERSION` and a root `CHANGELOG.md` beginning with `# Changelog`. Current plain version headings and one-line compatibility and recovery notes are required when present. Only opt in for patch-compatible repairs. The controller prepares a separate draft PR incrementing the patch version, prepends the migration and rollback note and requests a draft advisory. It never tags or publishes. Review the proposed patch increment, affected version range, fixed version and severity before publication. Other release conventions require manual preparation.
+
+Read `prepared_releases` on the authenticated repository status for the merge SHA, repair and release PRs, advisory identifier and hold reason. Check the target if an advisory remains pending after an uncertain write. Retrying uses the same release identity. A later default-branch change requires manual reconciliation.
