@@ -20,6 +20,8 @@ import (
 )
 
 type Options struct {
+	Cache   *SourceCache
+	Full    bool
 	Include func(path string) bool
 	// GoList provides the output of go list -m -json all in a sandbox at
 	// the given checkout-relative module directory. Nil means manifest only.
@@ -62,6 +64,7 @@ type Coverage struct {
 }
 
 type Use struct {
+	ID        string `json:"id,omitempty"`
 	Path      string `json:"path"`
 	Line      int    `json:"line"`
 	Column    int    `json:"column"`
@@ -157,6 +160,7 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 	}
 	defer dir.Close()
 	r.graph = newCallIndex()
+	cache := opts.Cache.begin(opts.Full)
 	count, size := 0, 0
 	// WalkDir visits package-lock.json before package.json in the same directory.
 	locked := make(map[string]bool)
@@ -189,7 +193,7 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		}
 		kind := strings.ToLower(path.Ext(name))
 		switch entry.Name() {
-		case "go.mod", "package.json", "package-lock.json", "requirements.txt":
+		case "go.mod", "package.json", "package-lock.json", "requirements.txt", "Cargo.lock", "pom.xml", "packages.lock.json", "Gemfile.lock", "composer.lock":
 			kind = entry.Name()
 		default:
 			switch kind {
@@ -202,6 +206,9 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 				r.Coverage.TypeScript++
 			case ".go", ".js", ".cjs", ".mjs", ".jsx", ".html", ".htm", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
 			default:
+				if portableSuffix(kind) {
+					break
+				}
 				r.Coverage.Unsupported++
 				switch kind {
 				case ".s", ".asm", ".so", ".a", ".dll", ".dylib", ".node":
@@ -224,16 +231,10 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 				err = r.npmManifest(name, data, locked[path.Dir(name)])
 			case "requirements.txt":
 				r.requirements(name, data)
-			case ".go":
-				err = r.goSource(name, data)
-			case ".js", ".mjs", ".cjs", ".jsx":
-				err = r.javascript(ctx, name, data, jsOptions{module: kind != ".cjs"})
-			case ".ts", ".tsx", ".mts", ".cts":
-				err = r.typescript(ctx, name, data, kind == ".tsx")
-			case ".html", ".htm":
-				err = r.htmlSource(ctx, name, data)
+			case "Cargo.lock", "pom.xml", "packages.lock.json", "Gemfile.lock", "composer.lock":
+				err = r.extraManifest(name, kind, data)
 			default:
-				r.otherSource(name, kind, data)
+				err = r.source(ctx, name, kind, data, &cache)
 			}
 		}
 		if err != nil {
@@ -257,7 +258,13 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		r.Gaps = append(r.Gaps, fmt.Sprintf("%d files without a supported source or package format", r.Coverage.Unsupported))
 	}
 	if err = graph.finish(ctx, &r); err == nil {
+		err = r.identify()
+	}
+	if err == nil {
 		err = r.advisories(ctx, opts)
+	}
+	if err == nil {
+		opts.Cache.commit(cache)
 	}
 	slices.Sort(r.Gaps)
 	r.Gaps = slices.Compact(r.Gaps)

@@ -107,14 +107,14 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 	catalog := fs.String("catalog", "", "trusted OSV JSON array")
 	online := fs.Bool("osv", false, "query api.osv.dev for supported Go and npm crypto packages")
 	npmCatalog := fs.String("npm-catalog", "", "trusted JSON array of pinned npm release metadata")
-	format := fs.String("format", "json", "json, impact (Markdown), or cbom (scan only)")
+	format := fs.String("format", "json", "json, impact (Markdown), cbom or sarif (scan only)")
 	image := fs.String("image", standardImage, "preloaded digest-pinned Go image (validate only)")
 	jsImage := fs.String("js-image", "", "preloaded digest-pinned JavaScript and TypeScript image (validate only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	validate := fs.Name() == "validate"
-	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && *format != "impact" && (*format != "cbom" || validate) {
+	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && *format != "impact" && (*format != "cbom" && *format != "sarif" || validate) {
 		return errors.New("invalid arguments, use -help")
 	}
 	// Treat explicitly empty flags as configuration errors. A missing CI
@@ -195,8 +195,12 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 		}
 		report.Registry = &inventory.RegistryRef{Generation: reg.Generation, Digest: reg.Digest, Expires: reg.Expires}
 	}
-	if *format == "cbom" {
-		data, err := inventory.CBOM(report)
+	if *format == "cbom" || *format == "sarif" {
+		encode := inventory.CBOM
+		if *format == "sarif" {
+			encode = inventory.SARIF
+		}
+		data, err := encode(report)
 		if err != nil {
 			return err
 		}

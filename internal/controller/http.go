@@ -342,6 +342,7 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, id := range cancel {
 		s.cancel(id)
+		s.Grants[id].cache.Clear()
 	}
 	respond(w, 202, map[string]bool{"accepted": true})
 }

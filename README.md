@@ -105,7 +105,7 @@ The first scan is local. The second sends selected public Go module and npm pack
 | JavaScript | Syntax trees for Node.js, Web Crypto and selected CryptoJS calls. Includes static aliases, destructuring, algorithm objects and inline HTML scripts. |
 | TypeScript and TSX | Syntax-aware scanning of `.ts`, `.tsx`, `.mts` and `.cts` with original source locations, including calls inside JSX expressions and handlers. |
 | Python, C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
-| Dependencies | Go requirements, npm package-lock v2/v3 and unconditional Python requirements pins. A declared Go minimum may differ from the selected version. |
+| Dependencies | Go requirements, npm package-lock v2/v3, unconditional Python requirements pins and selected Cargo, Maven, NuGet, RubyGems and Composer declarations. A declared Go minimum may differ from the selected version. |
 | Automatic upgrades | Direct requirements in a root Go module or standalone npm project. Compatible same-major target, verified graphs and tests. Matching advisories share a single change. |
 | Source changes | A trusted operator recipe can supply a Go, JavaScript or TypeScript implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
 | Resource effects | Three Linux/amd64 samples per side measure wall time, CPU, peak memory and bytes. Go measures cold builds with cgo off. JavaScript measures offline setup, syntax checks and installed size. TypeScript adds compiler checks. Runtime traffic and persistent storage require separate evidence. |
@@ -195,3 +195,11 @@ CIPHERMEND_PROXY_IMAGE="$image" go test -v -run '^TestOfflineCryptoUpgrade$' -co
 ```
 
 The fixture versions are historical test data. Always check current advisories and your own build matrix when selecting release versions.
+
+### Inventory coverage and refresh
+
+The scanner assigns a stable `CP-` occurrence ID to each detected use. Line-only changes preserve the ID. Moving a file or changing its enclosing symbol can change it. See [source and configuration coverage](docs/portable-coverage.md) and [manifest coverage](docs/manifest-coverage.md) for exact adapter boundaries. Additional languages and manifest formats are inventory-only.
+
+The controller refreshes idle repositories daily and performs full parses on scheduled deep reviews. Push and advisory reviews can reuse unchanged source parses within a repository grant. The in-memory cache holds at most 2,048 files, 8 MiB of source input by size and 10,000 observations or graph items. It stores parsed facts and hashes, rebuilds caller relationships and reevaluates manifests and advisories. Restart, revocation and scope changes invalidate reuse.
+
+Use `bin/ciphermend scan -root . -format sarif -catalog /path/to/osv.json` for a SARIF 2.1.0 report of supported public package advisories. Omit the catalog to run offline without package advisory data. The JSON inventory contains more detail, including coverage gaps. Keep inventory and CBOM exports private unless authorized.

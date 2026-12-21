@@ -1,0 +1,92 @@
+package inventory
+
+import (
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// identify runs after context indexing. Source positions, argument values and
+// neighboring calls are deliberately absent from the occurrence identity.
+// The duplicate ordinal only counts equivalent calls in the same definition.
+func (r *Report) identify() error {
+	type identity struct{ Path, Language, Consumer, Provider, API, Algorithm string }
+	counts := make(map[identity]int)
+	seen := make(map[string]bool)
+	for i := range r.Uses {
+		u := &r.Uses[i]
+		if !fs.ValidPath(u.Path) || u.Path == "." {
+			return errors.New("invalid occurrence path")
+		}
+		key := identity{u.Path, u.Language, u.Consumer, u.Provider, u.API, u.Algorithm}
+		counts[key]++
+		b, err := json.Marshal([]any{"ciphermend:occurrence:v1", key, counts[key]})
+		if err != nil {
+			return err
+		}
+		h := sha256.Sum256(b)
+		id := "CP-" + base32.StdEncoding.EncodeToString(h[:])[:10]
+		if seen[id] {
+			return errors.New("ambiguous occurrence identifier")
+		}
+		seen[id] = true
+		u.ID = id
+	}
+	return nil
+}
+
+func osvFinding(f Finding) bool {
+	return f.Substantiated && f.Scope == "integration" && f.Mechanism == "dependency-upgrade" &&
+		len(f.Sources) > 0 && validID.MatchString(f.Advisory) &&
+		(f.RuleID == "osv-go-crypto" && supported(f.Package) || f.RuleID == "osv-npm-crypto" && SupportedNPM(f.Package))
+}
+
+// SARIF only exports advisory matches from a live scan. Inventory observations,
+// persisted reports, recipe prose and investigation details have no authority
+// to produce public alerts. Never interpolate source text or raw feed messages.
+func SARIF(r Report) ([]byte, error) {
+	byID := make(map[string]Finding)
+	for _, f := range r.Findings {
+		if osvFinding(f) && f.verified == f.binding() {
+			byID[f.ID] = f
+		}
+	}
+	if len(byID) > 25000 {
+		return nil, errors.New("SARIF result limit exceeded")
+	}
+	type obj = map[string]any
+	rules := []obj{}
+	results := make([]obj, 0, len(byID))
+	ruleSeen := map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		f := byID[id]
+		if !fs.ValidPath(f.Path) || f.Path == "." || strings.ContainsAny(f.Path, "\\:\x00\r\n") {
+			return nil, errors.New("invalid SARIF artifact path")
+		}
+		uri := (&url.URL{Path: f.Path}).EscapedPath()
+		if !ruleSeen[f.RuleID] {
+			rules = append(rules, obj{"id": f.RuleID, "shortDescription": obj{"text": "Public cryptographic dependency advisory"}})
+			ruleSeen[f.RuleID] = true
+		}
+		version := "declared"
+		if f.Resolved {
+			version = "resolved"
+		}
+		results = append(results, obj{
+			"ruleId": f.RuleID, "level": "warning",
+			"message":             obj{"text": fmt.Sprintf("Advisory %s covers the %s version of %s. Runtime reachability is unknown.", f.Advisory, version, f.Package)},
+			"partialFingerprints": obj{"ciphermend/v1": id},
+			"locations":           []obj{{"physicalLocation": obj{"artifactLocation": obj{"uri": uri}}}},
+		})
+	}
+	return json.Marshal(obj{"version": "2.1.0", "runs": []obj{{
+		"tool": obj{"driver": obj{"name": "Ciphermend", "rules": rules}}, "results": results,
+	}}})
+}

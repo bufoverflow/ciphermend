@@ -246,3 +246,20 @@ func TestSignatureImpactPreview(t *testing.T) {
 		t.Fatal("preview included source or an unmeasured result")
 	}
 }
+
+func TestSARIFScanOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "example.pem"), []byte("-----BEGIN PRIVATE KEY-----\nsecret-canary\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	args := []string{"scan", "-root", dir, "-format", "sarif"}
+	if err := execute(t.Context(), args, &out); err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"version":"2.1.0"`) || strings.Contains(out.String(), "example.pem") || strings.Contains(out.String(), "secret-canary") {
+		t.Fatal("invalid or unsafe report", err)
+	}
+	args[0] = "validate"
+	out.Reset()
+	if err := execute(t.Context(), args, &out); err == nil || out.Len() != 0 {
+		t.Fatal("validation accepted scan-only output")
+	}
+}

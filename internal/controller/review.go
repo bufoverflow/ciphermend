@@ -103,7 +103,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.Status = "push_disabled"
 		return nil
 	}
-	opts := inventory.Options{Include: c.Includes, OSVURL: s.C.OSVURL, Catalog: s.Catalog, NPMCatalog: s.NPMCatalog}
+	opts := inventory.Options{Cache: g.cache, Full: st.Policy != policy || slices.Contains(st.Current, "scheduled"), Include: c.Includes, OSVURL: s.C.OSVURL, Catalog: s.Catalog, NPMCatalog: s.NPMCatalog}
 	for _, f := range st.Report.Findings {
 		for _, src := range f.Sources {
 			opts.PreviousIDs = append(opts.PreviousIDs, src.ID)

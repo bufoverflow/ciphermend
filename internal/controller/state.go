@@ -44,6 +44,7 @@ type Settings struct {
 	Grants      []Grant                  `json:"repositories"`
 }
 type Grant struct {
+	cache         *inventory.SourceCache
 	CoreVerifier  string `json:"core_verifier_key,omitempty"`
 	CoreEvidence  string `json:"core_evidence_file,omitempty"`
 	Goals         string `json:"goals_file,omitempty"`
@@ -234,6 +235,7 @@ func (s *Service) Init(client *forge.Client) error {
 	}
 	providerOwners := map[string]int64{}
 	for _, g := range s.C.Grants {
+		g.cache = new(inventory.SourceCache)
 		g.token = os.Getenv(g.TokenEnv)
 		if g.ID <= 0 || g.Installation <= 0 || g.Profile == "" || strings.Count(g.Name, "/") != 1 || len(g.token) < 24 || tokens[g.token] || s.Grants[g.ID].ID != 0 {
 			return errors.New("invalid or duplicate repository grant or missing unique API token")
@@ -345,10 +347,11 @@ func (s *Service) Start(ctx context.Context) {
 			if st.NextAttempt.After(now) {
 				continue
 			}
+			daily := !st.InventoryAt.IsZero() && !now.Before(st.InventoryAt.Add(24*time.Hour)) && (st.LastReview.IsZero() || !now.Before(st.LastReview.Add(24*time.Hour)))
 			due := !st.NextReview.IsZero() && !st.NextReview.After(now)
 			reset := st.Deferred && now.Format("2006-01") != st.LastReview.UTC().Format("2006-01")
 			expired := g.Publish && st.reviewExpired(now)
-			if len(st.Pending) == 0 && !due && !reset && !expired {
+			if len(st.Pending) == 0 && !due && !reset && !expired && !daily {
 				continue
 			}
 			e = s.update(id, func(cur *State) error {
@@ -358,6 +361,9 @@ func (s *Service) Start(ctx context.Context) {
 				if due {
 					cur.enqueue("scheduled")
 					cur.NextReview = cur.Config.Reviews.Deep.Next(now)
+				}
+				if daily {
+					cur.enqueue("daily")
 				}
 				if expired {
 					cur.enqueue("review-expired")
