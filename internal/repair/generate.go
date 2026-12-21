@@ -1,0 +1,271 @@
+package repair
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/bufoverflow/ciphermend/internal/config"
+	"github.com/bufoverflow/ciphermend/internal/impact"
+	"github.com/bufoverflow/ciphermend/internal/inventory"
+	"github.com/bufoverflow/ciphermend/internal/worker"
+	js "github.com/grafana/sobek/ast"
+	"github.com/grafana/sobek/parser"
+)
+
+// Goal authorizes one interface on a reviewed revision. It carries no
+// replacement, test code, executable tools, provider input or model prompt.
+type Goal struct {
+	Path         string `json:"path"`
+	SHA          string `json:"original_sha256"`
+	Export       string `json:"export"`
+	Algorithm    string `json:"algorithm"`
+	Encoding     string `json:"encoding"`
+	RequireModel bool   `json:"require_model,omitempty"`
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]{0,79}$`)
+var invalidGoal = errors.New("invalid digest generation contract")
+
+func (g Goal) valid() bool {
+	_, err := hex.DecodeString(g.SHA)
+	return err == nil && len(g.SHA) == 64 && worker.ValidJSSourcePath(g.Path) && path.Ext(g.Path) == ".mjs" &&
+		identifier.MatchString(g.Export) && (g.Algorithm == "sha256" || g.Algorithm == "sha384" || g.Algorithm == "sha512") &&
+		(g.Encoding == "hex" || g.Encoding == "base64" || g.Encoding == "base64url")
+}
+
+func (g Goal) Metadata() map[string]string {
+	return map[string]string{"task": "digest-patch", "input": "uint8array", "algorithm": g.Algorithm, "encoding": g.Encoding}
+}
+
+func LoadGoals(b []byte) ([]Goal, error) {
+	if len(b) > 65536 {
+		return nil, invalidGoal
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var goals []Goal
+	if d.Decode(&goals) != nil || len(goals) == 0 || len(goals) > 16 || d.Decode(new(any)) != io.EOF {
+		return nil, invalidGoal
+	}
+	seen := map[string]bool{}
+	for _, g := range goals {
+		if !g.valid() || seen[g.Path] {
+			return nil, invalidGoal
+		}
+		seen[g.Path] = true
+	}
+	return goals, nil
+}
+
+type digestSite struct {
+	prefix, suffix, param, constructor string
+}
+
+// Only a single, pure digest return can be replaced. Do not erase checks,
+// conditionals, variable declarations, side effects or a different algorithm.
+func locateDigest(src []byte, g Goal) (site *digestSite) {
+	defer func() {
+		if recover() != nil {
+			site = nil
+		}
+	}()
+	if len(src) > 16384 {
+		return nil
+	}
+	p, err := parser.ParseFile(nil, "", src, 0, parser.IsModule, parser.WithDisableSourceMaps)
+	if err != nil || len(p.Body) != 2 {
+		return nil
+	}
+	imp, ok := p.Body[0].(*js.ImportDeclaration)
+	if !ok || imp.FromClause == nil || imp.FromClause.ModuleSpecifier.String() != "node:crypto" || imp.ImportClause == nil {
+		return nil
+	}
+	clause := imp.ImportClause
+	if clause.ImportedDefaultBinding != nil || clause.NamedImports == nil || len(clause.NamedImports.ImportsList) != 1 {
+		return nil
+	}
+	spec := clause.NamedImports.ImportsList[0]
+	if spec.IdentifierName.String() != "createHash" {
+		return nil
+	}
+	ctor := spec.Alias.String()
+	if ctor == "" {
+		ctor = "createHash"
+	}
+	exp, ok := p.Body[1].(*js.ExportDeclaration)
+	if !ok || exp.IsDefault || exp.HoistableDeclaration == nil || exp.HoistableDeclaration.FunctionDeclaration == nil {
+		return nil
+	}
+	fn := exp.HoistableDeclaration.FunctionDeclaration.Function
+	if fn == nil || fn.Async || fn.Generator || fn.Name == nil || fn.Name.Name.String() != g.Export || len(fn.Body.List) != 1 ||
+		fn.ParameterList.Rest != nil || len(fn.ParameterList.List) != 1 || fn.ParameterList.List[0].Initializer != nil {
+		return nil
+	}
+	arg, ok := fn.ParameterList.List[0].Target.(*js.Identifier)
+	if !ok {
+		return nil
+	}
+	param := arg.Name.String()
+	if !identifier.MatchString(ctor) || !identifier.MatchString(param) || param == ctor || ctor == "Uint8Array" || param == "Uint8Array" || g.Export == "Uint8Array" {
+		return nil
+	}
+	ret, ok := fn.Body.List[0].(*js.ReturnStatement)
+	if !ok || ret.Argument == nil {
+		return nil
+	}
+	start, end := int(ret.Argument.Idx0())-1, int(ret.Argument.Idx1())-1
+	if start < 0 || end <= start || end > len(src) {
+		return nil
+	}
+	// Require a single expression and allow only the declared receiver and
+	// input view or backing store. Preserve all bytes outside the expression.
+	backing := regexp.QuoteMeta(param) + `\s*\.\s*buffer`
+	window := `(?:` + backing + `|new\s+Uint8Array\s*\(\s*` + backing + `\s*\))`
+	pat := `^` + regexp.QuoteMeta(ctor) + `\s*\(\s*['"]` + g.Algorithm + `['"]\s*\)\s*\.\s*update\s*\(\s*` +
+		window + `\s*\)\s*\.\s*digest\s*\(\s*['"]` + g.Encoding + `['"]\s*\)$`
+	if !regexp.MustCompile(pat).Match(src[start:end]) {
+		return nil
+	}
+	return &digestSite{string(src[:start]), string(src[end:]), param, ctor}
+}
+
+// The oracle runs in Go. Expected values cannot be supplied by the planner.
+func (g Goal) oracle(data []byte) string {
+	var sum []byte
+	switch g.Algorithm {
+	case "sha256":
+		h := sha256.Sum256(data)
+		sum = h[:]
+	case "sha384":
+		h := sha512.Sum384(data)
+		sum = h[:]
+	case "sha512":
+		h := sha512.Sum512(data)
+		sum = h[:]
+	}
+	switch g.Encoding {
+	case "hex":
+		return hex.EncodeToString(sum)
+	case "base64":
+		return base64.StdEncoding.EncodeToString(sum)
+	default:
+		return base64.RawURLEncoding.EncodeToString(sum)
+	}
+}
+
+func (p Candidate) WithProgram(program string) (Candidate, error) {
+	g, s := p.Goal, p.site
+	if g == nil || s == nil || !g.valid() {
+		return Candidate{}, invalidGoal
+	}
+	end := strings.ToUpper(g.Algorithm + "|" + g.Encoding)
+	value := s.param
+	switch program {
+	case "VIEW|" + end:
+	case "VIEW|COPY|" + end:
+		value = "new Uint8Array(" + value + ")"
+	default:
+		return Candidate{}, errors.New("program outside approved digest contract")
+	}
+	expr := fmt.Sprintf("%s('%s').update(%s).digest('%s')", s.constructor, g.Algorithm, value, g.Encoding)
+	var test strings.Builder
+	fmt.Fprintf(&test, "import { %s as subject } from './%s'\n\nexport function TestDigestContract() {\n", g.Export, path.Base(g.Path))
+	for _, v := range [][]byte{{}, []byte("abc"), {0, 255, 128, 1}} {
+		input, _ := json.Marshal(toNumbers(v))
+		fmt.Fprintf(&test, "  if (subject(new Uint8Array([1, ...%s, 2]).subarray(1, %d)) !== '%s') return false\n", input, len(v)+1, g.oracle(v))
+	}
+	test.WriteString("  return true\n}\n")
+	p.Files = map[string][]byte{g.Path: []byte(s.prefix + expr + s.suffix), p.TestPath: []byte(test.String())}
+	return p, nil
+}
+
+func toNumbers(data []byte) []int {
+	values := make([]int, len(data))
+	for i, v := range data {
+		values[i] = int(v)
+	}
+	return values
+}
+
+// Generate derives an edit from a typed goal, then relies on the isolated
+// worker to disprove the baseline and verify the candidate before publication.
+func Generate(root string, c config.Config, r *inventory.Report, existing []Candidate, goals []Goal) ([]Candidate, error) {
+	if len(goals) == 0 {
+		return existing, nil
+	}
+	if len(goals) > 16 {
+		return nil, invalidGoal
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	used := map[string]bool{}
+	for _, p := range existing {
+		for f := range p.Files {
+			used[f] = true
+		}
+	}
+	var hints *impact.Report
+	for _, g := range goals {
+		if !g.valid() {
+			return nil, invalidGoal
+		}
+		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
+		if c.Validation.JavaScript != "node" || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
+			continue
+		}
+		if _, err := dir.Lstat(test); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		info, err := dir.Lstat(g.Path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 {
+			continue
+		}
+		data, err := dir.ReadFile(g.Path)
+		if err != nil || Hash(data) != g.SHA {
+			continue
+		}
+		site := locateDigest(data, g)
+		if site == nil {
+			r.Gaps = append(r.Gaps, "Digest contract has an unsupported source shape in "+g.Path)
+			continue
+		}
+		if hints == nil {
+			scan, err := impact.Scan(root, c.Includes)
+			if err != nil {
+				return nil, err
+			}
+			v := scan.Assess(0, 0, 0)
+			hints = &v
+		}
+		f := inventory.Finding{ID: "generated-" + Hash([]byte(g.Path))[:24], RuleID: "digest-contract", Mechanism: "generated-repair", Scope: "integration", Path: g.Path,
+			Title: "Respect the byte range in " + g.Export, Description: "Preserve the declared " + g.Algorithm + " digest and " + g.Encoding + " encoding for Uint8Array views.",
+			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
+		p := Candidate{Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
+			Compatibility: "Whole-buffer digests remain stable. Recompute cached digests of partial views.", Recovery: "Restore the earlier reader and affected cache entries together."}
+		p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(p.Files[g.Path], data) {
+			continue
+		}
+		existing = append(existing, p)
+		r.Findings = append(r.Findings, f)
+		used[g.Path], used[test] = true, true
+	}
+	return existing, nil
+}

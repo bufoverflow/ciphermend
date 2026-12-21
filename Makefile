@@ -39,6 +39,7 @@ examples: build ## Scan the Go, JavaScript and TypeScript examples
 	bin/ciphermend scan -root examples/javascript -recipes docs/examples/webcrypto.json -config examples/javascript/.github/ciphermend.yml
 	bin/ciphermend scan -root examples/typescript -recipes docs/examples/typescript.json -config examples/typescript/.github/ciphermend.yml
 	bin/ciphermend scan -root examples/signatures -recipes docs/examples/signatures.json -config examples/signatures/.github/ciphermend.yml -format impact
+	bin/ciphermend scan -root examples/generation -goals docs/examples/goals.json -config examples/generation/.github/ciphermend.yml
 
 scan: ## Write a local inventory as JSON (ROOT defaults to .)
 	@$(GO) run ./cmd/ciphermend scan -root "$(ROOT)"

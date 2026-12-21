@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/url"
 	"regexp"
-	"strings"
 
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"golang.org/x/mod/module"
@@ -185,7 +184,7 @@ func (p Profile) chatResponse(operation string, data []byte) (Response, *TokenRe
 		choice := wire.Choices[0]
 		m := choice.Message
 		if choice.Finish == "stop" && m.Role == "assistant" && m.Refusal == "" && len(m.Tools) == 0 && m.Function == nil {
-			reply.Note = strings.TrimSpace(m.Content)
+			reply.Note = m.Content
 		}
 	}
 	return reply, receipt, nil

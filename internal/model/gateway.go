@@ -336,6 +336,9 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 			return reply, errors.New("settled operation without answer")
 		}
 		err = json.Unmarshal([]byte(op.Answer), &reply)
+		if prompt == digestInstruction && (err != nil || !reply.validDigestDecision()) {
+			return Response{}, errors.New("invalid stored digest decision")
+		}
 		reply.Charge = &op.Actual
 		return reply, err
 	}
@@ -389,14 +392,19 @@ func (l Ledger) finish(id int64, opID string, p Profile, prompt string, quote in
 		return Response{}, err
 	}
 	reply.Model = r.Model
-	reply.Note = strings.TrimSpace(reply.Note)
+	if prompt != digestInstruction {
+		reply.Note = strings.TrimSpace(reply.Note)
+	}
 	var normalized []byte
 	// An unusable generation may still be billable. Persist only the receipt
 	// and structured decision when a refusal or unexpected route occurs.
 	breach := *reply.Charge > quote || exceeded(p.Chat, p.Messages, receipt)
 	valid := reply.Note != "" && len(reply.Note) <= 2000
-	if prompt == migrationInstruction {
+	switch prompt {
+	case migrationInstruction:
 		valid = !reply.Investigation && (reply.Note == ProposeDualVerify || reply.Note == DeferMigration)
+	case digestInstruction:
+		valid = reply.validDigestDecision()
 	}
 	if !breach && valid && r.err() == nil {
 		normalized, _ = json.Marshal(reply)

@@ -94,6 +94,7 @@ type proposal struct {
 func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
 	root := fs.String("root", ".", "root of a clean checkout")
 	policy := fs.String("config", "", "path to repository YAML (defaults to all files)")
+	goals := fs.String("goals", "", "approved patch goals outside the checkout")
 	recipes := fs.String("recipes", "", "trusted JSON recipe bundle outside the checkout")
 	catalog := fs.String("catalog", "", "trusted OSV JSON array")
 	online := fs.Bool("osv", false, "query api.osv.dev for supported Go and npm crypto packages")
@@ -167,6 +168,20 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 	if err != nil {
 		return err
 	}
+	if *goals != "" {
+		b, e := os.ReadFile(*goals)
+		if e != nil {
+			return e
+		}
+		spec, e := repair.LoadGoals(b)
+		if e != nil {
+			return e
+		}
+		candidates, e = repair.Generate(*root, c, &report, candidates, spec)
+		if e != nil {
+			return e
+		}
+	}
 	plans := []proposal{}
 	failed := false
 	for _, p := range candidates {
@@ -208,7 +223,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) 
 			} else if reason := p.Hold(result); reason != "" {
 				item.State = "needs-review"
 				item.Reason = reason
-			} else if p.Signature != nil && p.Signature.RequireModel {
+			} else if p.Signature != nil && p.Signature.RequireModel || p.Goal != nil && p.Goal.RequireModel {
 				item.State = "needs-review"
 				item.Reason = "The required model proposal is only available in the controller."
 			} else {

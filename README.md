@@ -14,6 +14,18 @@ Each company controls its GitHub installation, provider credentials and the maxi
 
 Every generated PR includes a **Compute & Storage Impact Diff**. The first signature recipe prepares a Node.js verifier that requires both ES256 and SLH-DSA on new artifacts and keeps legacy readers available. [See an example draft held by a 512-byte column and an 8 KiB header limit](docs/examples/signature-impact.md).
 
+## Generate a scoped repair
+
+A company operator can supply a [generation goal](docs/examples/goals.json) through a grant's `goals_file`. The goal names a reviewed file digest, exported function, algorithm and encoding. It contains no source replacement or regression code. The initial adapter accepts standalone Node.js ESM helpers that digest the backing buffer of a Uint8Array. It parses the module, preserves the function interface and surrounding source, and emits a regression module with independent Go reference values.
+
+```sh
+make build
+image=$(sh docs/examples/build-js.sh)
+bin/ciphermend validate -root examples/generation -config examples/generation/.github/ciphermend.yml -goals docs/examples/goals.json -js-image "$image"
+```
+
+The offline planner uses the view directly. Set `require_model` to true on a goal for [model-directed synthesis](docs/model.md). Only a typed sequence that matches the authorized digest and encoding can be compiled. The model cannot provide executable text, change file paths, authorize tools or modify the tests. A failed baseline assertion, passing candidate, unchanged ordinary suite and file identity checks are required before the first PR. Review the diff and cache compatibility before merging. Unsupported module shapes require manual review.
+
 ## Try TypeScript and TSX locally
 
 The [TSX sample](examples/typescript/badge.tsx) renders a digest badge. Its original code hashes the entire backing buffer when the caller passes a smaller view. The [repair](docs/examples/typescript.json) corrects that behavior and adds a typed regression test.
@@ -166,7 +178,7 @@ make scan ROOT=examples/typescript
 make cbom ROOT=examples/javascript > cbom.json
 ```
 
-`make check` verifies modules and formatting, runs vet and race tests, and scans all four examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
+`make check` verifies modules and formatting, runs vet and race tests, and scans all five examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
 
 ```sh
 image=$(sh docs/examples/build-js.sh)

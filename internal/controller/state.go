@@ -41,6 +41,8 @@ type Settings struct {
 	Grants     []Grant                  `json:"repositories"`
 }
 type Grant struct {
+	Goals         string `json:"goals_file,omitempty"`
+	goals         []repair.Goal
 	ID            int64        `json:"id"`
 	Installation  int64        `json:"installation_id"`
 	Name          string       `json:"name"`
@@ -80,6 +82,7 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
+	Program        string           `json:"generated_program,omitempty"`
 	Recommendation *repair.Guidance `json:"recommendation,omitempty"`
 	RequestedModel string           `json:"requested_model,omitempty"`
 	ReportedModel  string           `json:"reported_model,omitempty"`
@@ -251,6 +254,16 @@ func (s *Service) Init(client *forge.Client) error {
 				return e
 			}
 			g.recipes, e = repair.Load(b)
+			if e != nil {
+				return e
+			}
+		}
+		if g.Goals != "" {
+			b, e := os.ReadFile(g.Goals)
+			if e != nil {
+				return e
+			}
+			g.goals, e = repair.LoadGoals(b)
 			if e != nil {
 				return e
 			}

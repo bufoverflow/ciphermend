@@ -5,7 +5,7 @@ Use `offline` as both the installation grant's `profile` and the repository's
 `'0.00'` to prohibit paid requests. The local `scan` and `validate` commands
 never call a model.
 
-Every adapter accepts two types of input. An advisory review sends the public
+Every adapter accepts three types of input. An advisory review sends the public
 advisory ID, supported Go module or npm package, current version and proposed
 version. An operator-approved signature migration sends only four fixed fields.
 
@@ -17,7 +17,24 @@ A target can be any of the twelve named [FIPS 205](https://csrc.nist.gov/pubs/fi
 SLH-DSA parameter sets. The model may return `PROPOSE_DUAL_VERIFY` or `DEFER`.
 A proposal requests review of a verifier-first wrapper requiring both signatures
 for the dual format. A single valid signature cannot authorize this format.
-Other output is discarded. Ciphermend sends no repository name, source, logs,
+Other signature output is discarded.
+
+A digest patch request contains only the following four fields.
+
+```json
+{"task":"digest-patch","input":"uint8array","algorithm":"sha256","encoding":"hex"}
+```
+
+The allowed algorithms are `sha256`, `sha384` and `sha512`. The encodings are
+`hex`, `base64` and `base64url`. The model proposes a sequence of operations
+such as `VIEW|SHA256|HEX` or `VIEW|COPY|SHA256|HEX`, or returns `DEFER`.
+`VIEW` selects the specified byte range. The optional `COPY` snapshots that
+range. The final two operations name the digest and encoding in uppercase.
+Only exact decisions are cached. Extra text, whitespace or operations cause
+the gateway to discard the answer while accounting for any verified charge.
+The controller checks the proposal against the original contract locally.
+
+Ciphermend sends no repository name, source, logs,
 recipe text, keys or previous completions. Model output cannot run tools, supply
 verification evidence or authorize publication.
 

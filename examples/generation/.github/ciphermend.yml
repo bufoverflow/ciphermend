@@ -1,0 +1,10 @@
+version: 1
+execution:
+  backend: hosted
+model:
+  profile: offline
+budget:
+  monthly_usd: '0.00'
+validation:
+  profile: js-linux-amd64-v1
+  javascript: node

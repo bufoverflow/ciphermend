@@ -14,7 +14,7 @@ import (
 // An incomplete graph conservatively binds a migration decision to this HEAD.
 func reviewKey(g Grant, profile model.Profile, st *State, p repair.Candidate, data map[string]string) string {
 	parts := []any{model.ReviewVersion, g.Installation, g.ID, g.Profile, profile, data, p.Finding.Sources}
-	if p.Signature != nil {
+	if p.Signature != nil || p.Goal != nil {
 		var dependencies []string
 		incomplete := st.Report.Coverage.Failed > 0 || st.Report.ContextsTruncated
 		for _, chunk := range st.Report.Contexts {
@@ -31,7 +31,7 @@ func reviewKey(g Grant, profile model.Profile, st *State, p repair.Candidate, da
 			}
 		}
 		slices.Sort(dependencies)
-		parts = append(parts, p.Files, p.Signature, p.Impact, dependencies)
+		parts = append(parts, p.Files, p.Signature, p.Goal, p.Impact, dependencies)
 		if incomplete || len(dependencies) == 0 {
 			parts = append(parts, st.SHA)
 		}
@@ -39,10 +39,10 @@ func reviewKey(g Grant, profile model.Profile, st *State, p repair.Candidate, da
 	return repair.Digest(parts)
 }
 
-// A model can nominate only the exact operator-reviewed verification stage.
+// A required model must return a typed program or an approved migration decision.
 // No model content becomes a patch, measurement or grant of publication rights.
 func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.Candidate, rec *Record) bool {
-	required := p.Signature != nil && p.Signature.RequireModel
+	required := p.Signature != nil && p.Signature.RequireModel || p.Goal != nil && p.Goal.RequireModel
 	f := p.Finding
 	if !required && f.Advisory == "" {
 		return true
@@ -56,7 +56,9 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 	}
 	rec.RequestedModel = profile.Name
 	data := map[string]string{"module": f.Package, "from": f.Current, "to": f.Fixed, "advisory": f.Advisory}
-	if required {
+	if required && p.Goal != nil {
+		data = p.Goal.Metadata()
+	} else if required {
 		data = p.Signature.Metadata()
 	}
 	gateway := model.Gateway{Ledger: model.Ledger{DB: s.DB}, Profile: profile, Token: g.providerToken, Client: s.ModelClient}
@@ -77,6 +79,13 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, p repair.
 		rec.ModelState = "provider_charge_unresolved"
 	case err != nil:
 		rec.ModelState = "provider_unavailable"
+	case required && p.Goal != nil:
+		if _, err := p.WithProgram(response.Note); err == nil && !response.Investigation {
+			rec.Program = response.Note
+			rec.ModelState = "program_accepted"
+			return true
+		}
+		rec.ModelState = "generation_deferred"
 	case required:
 		if response.Note == model.ProposeDualVerify && !response.Investigation {
 			rec.ModelState = "dual_verifier_proposed"

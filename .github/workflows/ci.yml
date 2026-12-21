@@ -64,3 +64,5 @@ jobs:
             jq -e '.repairs | length == 1 and .[0].state == "validated" and .[0].validation.runtimes == ["node","browser"]'
           go run ./cmd/ciphermend validate -root examples/typescript -config examples/typescript/.github/ciphermend.yml -recipes docs/examples/typescript.json -js-image "$image" |
             jq -e '.repairs | length == 1 and .[0].typescript and .[0].state == "validated" and .[0].validation.runtimes == ["node","browser"] and .[0].validation.compiler == "typescript6.0.3+esbuild0.28.2"'
+          go run ./cmd/ciphermend validate -root examples/generation -config examples/generation/.github/ciphermend.yml -goals docs/examples/goals.json -js-image "$image" |
+            jq -e '.repairs | length == 1 and .[0].state == "validated" and .[0].validation.regression == "TestDigestContract"'

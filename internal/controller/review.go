@@ -92,7 +92,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.NextReview = c.Reviews.Deep.Next(now)
 	}
 	st.Config = c
-	policy := repair.Digest([]any{c, g.recipes, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	policy := repair.Digest([]any{c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
@@ -109,6 +109,10 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		return err
 	}
 	candidates, err := repair.Plan(root, c, &report, g.recipes)
+	if err != nil {
+		return err
+	}
+	candidates, err = repair.Generate(root, c, &report, candidates, g.goals)
 	if err != nil {
 		return err
 	}
@@ -213,7 +217,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 				}
 			}
 		}
-		requiresReview = requiresReview || (p.Signature != nil && rec.Reason != "")
+		requiresReview = requiresReview || ((p.Signature != nil || p.Goal != nil) && rec.Reason != "")
 		st.Records[rec.Key] = rec
 	}
 	st.Status = "complete"
@@ -253,8 +257,16 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	rec.Recommendation = &recommendation
 	if !accepted {
 		rec.State = "needs-review"
-		rec.Reason = "The required migration proposal is unavailable. No new patch was published."
+		rec.Reason = "The required model proposal is unavailable. No new patch was published."
 		return nil
+	}
+	if p.Goal != nil && p.Goal.RequireModel {
+		var err error
+		p, err = p.WithProgram(rec.Program)
+		if err != nil {
+			return err
+		}
+		job = p.Job(g.ID, st.SHA, image, c)
 	}
 	publish := func(files map[string][]byte, ready bool) error {
 		if !g.Publish {
@@ -315,7 +327,7 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		return err
 	}
 	// A public draft must still have an independently scoped, allowlisted diff.
-	if (rec.ModelState == "investigation_suggested" || !f.Substantiated) && c.PRs.Drafts && g.Publish && rec.Delivery.Head == "" {
+	if p.Goal == nil && (rec.ModelState == "investigation_suggested" || !f.Substantiated) && c.PRs.Drafts && g.Publish && rec.Delivery.Head == "" {
 		rec.Reason = "Pending baseline and candidate comparison."
 		if err := publish(p.Files, false); err != nil {
 			return err

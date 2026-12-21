@@ -47,6 +47,8 @@ type Recipe struct {
 	Private       bool                 `json:"private,omitempty"`
 }
 type Candidate struct {
+	Goal                                *Goal
+	site                                *digestSite
 	Signature                           *migration.Signature
 	Impact                              impact.Report
 	Finding                             inventory.Finding

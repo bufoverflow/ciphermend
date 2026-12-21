@@ -60,6 +60,13 @@ func Recommend(p Candidate, report inventory.Report, modelState, note string) Gu
 	g.Callers = len(callers)
 	g.Incomplete = g.Incomplete || g.Sites == 0 || len(covered) != g.Sites
 	switch {
+	case p.Goal != nil:
+		g.Action = "Validate the generated digest implementation"
+		g.Basis = "The operator pinned a byte-view contract and the original source. Independent expected values are computed in Go."
+		g.Focus = "Confirm partial views and whole buffers, and identify consumers of stored digests."
+		if modelState == "program_accepted" {
+			g.ModelRole = "proposed a validated digest operation sequence"
+		}
 	case p.Signature != nil && p.Signature.Valid():
 		g.Sources = []string{"https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4", "https://csrc.nist.gov/pubs/fips/205/final"}
 		g.Basis = "The reviewed artifact contract selects ES256 and " + p.Signature.To + ". The standards define the formats. They do not mandate this pairing."
