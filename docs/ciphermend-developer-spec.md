@@ -1,6 +1,6 @@
 # Ciphermend Developer Specification
 
-Version 0.2 · December 20, 2026 · Implementation proposal
+Version 0.2 · December 20, 2026 · Archived proposal. See the [v2 developer specification](ciphermend-v2.md).
 
 Ciphermend is a GitHub App that continuously inventories cryptography, investigates weaknesses, and prepares tested repairs through ordinary pull requests.
 It supports both repairs around cryptographic libraries and changes inside their implementations.

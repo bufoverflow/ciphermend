@@ -6,7 +6,7 @@ Each pull request identifies **integration** work, such as a dependency update o
 
 **Status** · Pilot implementation for GitHub.com. Go, [JavaScript](docs/javascript.md) and [TypeScript including TSX](docs/typescript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
 
-[Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-developer-spec.md) · [Agent skill](skills/ciphermend/SKILL.md)
+[Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
 ## Enable Ciphermend for a company
 
@@ -172,7 +172,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 
 This release uses a single writer and a local bbolt database. Protect the volume and backups. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Plan for delivery and operation records to grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. The implementation has no multi-node failover or automatic history pruning.
 
-The [developer specification](docs/ciphermend-developer-spec.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
 
 ## Development
 
