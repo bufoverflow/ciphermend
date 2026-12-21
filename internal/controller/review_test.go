@@ -43,7 +43,8 @@ func (r *testRemote) Snapshot(_ context.Context, root string) (string, error) {
 	}
 	return r.snapshot, nil
 }
-func (r *testRemote) Head(context.Context) (string, error) { return r.head, nil }
+func (r *testRemote) Private(context.Context) (bool, error) { return true, nil }
+func (r *testRemote) Head(context.Context) (string, error)  { return r.head, nil }
 func (r *testRemote) Check(_ context.Context, _ string, conclusion, _ string) error {
 	r.checks = append(r.checks, conclusion)
 	return nil

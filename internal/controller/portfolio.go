@@ -97,7 +97,7 @@ func (s *Service) installationInventory(id int64) (portfolio, error) {
 	totals := make(map[usageKey]*usageTotal)
 	err := s.DB.View(func(tx *bolt.Tx) error {
 		for _, g := range s.Grants {
-			if g.Installation != id {
+			if g.Installation != id || g.MirrorFor != 0 {
 				continue
 			}
 			st, err := read(tx, g.ID)

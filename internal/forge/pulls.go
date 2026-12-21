@@ -20,6 +20,7 @@ type Proposal struct {
 	Priority                                                       string
 	Files                                                          map[string][]byte
 	Ready                                                          bool
+	PrivateOnly                                                    bool
 	CoreApproved                                                   bool // Controller verified independent evidence for this exact patch.
 	OpenLimit                                                      int
 }

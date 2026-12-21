@@ -215,3 +215,7 @@ validation:
 A positive ceiling is inclusive and requires complete measurements. Zero removes that ceiling. With `require_operations` enabled, a repair without a supported benchmark stays in draft even when no ceiling is set. Values above 60,000,000 microseconds are invalid. Each candidate workload and transitional path must pass independently. The comparison uses the median batch cost per operation and rounds up to whole microseconds. Generic build timings cannot satisfy these limits. The [impact scanner](impact.md) checks storage constraints separately.
 
 The Go generated tag fixture measures 1 KiB synthetic messages and reports encoded and binary output sizes. JavaScript digest measurements cover both small and large byte views. The signature profile measures legacy, replacement and dual operations. All measurements describe the worker and benchmark workload. Calibrate deployment capacity separately.
+
+### Disclosure
+
+[Configure private investigations and mirror pairing](disclosure.md) before handling unpublished issues. Public repairs require substantiated public evidence. A private recipe requires an explicit private grant, a confirmed private destination and hosted validation. A model suggestion alone never authorizes public disclosure.

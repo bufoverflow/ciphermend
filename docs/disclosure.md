@@ -1,0 +1,14 @@
+# Private investigations
+
+Ciphermend checks repository visibility before a speculative repair. Public and unknown destinations receive only substantiated OSV or signed-policy repairs. A draft in a public repository is public. An unpublished issue must remain in a restricted project. Confirm the audience of every private repository, including its CI, integrations and notifications, before enabling writes.
+
+For an investigation mark the operator recipe `private: true`. Set `allow_private: true` and `allow_hosted: true` on the separate grant for a private destination. Use the hosted backend. The controller validates the repair before opening a draft, omits model calls for this path and never promotes it. Unmarked source conformance repairs still require confirmed private visibility unless covered by a supported public source. For private investigations keep model-dependent goals and signature templates out of the grant. Do not grant a mirror Actions execution.
+
+## Attach a private mirror
+
+1. Install the App on the original and on a separate private mirror under the same installation. Set `disclosure.private-mirror` to the exact owner and name of the private repository in the default-branch configuration. Keep the administrator-controlled mirror synchronized at the same commit. Ciphermend does not create a repository or copy code into another repository.
+2. In the original controller grant set `private_mirror_id` to the immutable mirror repository ID. In the mirror grant set `mirror_for` to the original ID. Use separate repository tokens. Enable publication on both grants only after a read-only review. Enroll the private recipe on the mirror only. Public advisory publication requires no access to this recipe.
+3. For the original grant authorize the App to create [draft repository advisories](https://docs.github.com/en/rest/security-advisories/repository-advisories#create-a-repository-security-advisory). Ciphermend checks both grants, exact heads and private visibility, opens the private draft PR, and requests a draft advisory referencing the investigation. The mirror grant is excluded from installation summaries. The mirror job makes no online OSV queries.
+4. Use the private repository's authenticated status to read `draft_advisory_id` and the redacted `upstream_draft`. A maintainer decides whether to send it. Never publish a draft advisory with private links intact. Ciphermend cannot publish advisories or send reports upstream.
+
+A missing or changed mirror blocks the path. A failed or ambiguous advisory submission leaves a durable pending entry. Reconciliation searches for the matching draft and avoids blindly resending the request. An operator must investigate an unresolved delivery before any manual retry. Revoking access stops new work. Already shared data requires independent remediation. GitHub visibility and writes are separate operations, so administrators must keep the mirror private throughout its lifetime.

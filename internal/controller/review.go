@@ -99,12 +99,15 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		return err
 	}
 	ref := registryRef(reg)
-	policy := repair.Digest([]any{"core-gates-v1", ref, s.C.RegistryKey, g.CoreVerifier, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	policy := repair.Digest([]any{"core-gates-v1", ref, s.C.RegistryKey, g.CoreVerifier, g.MirrorID, g.MirrorFor, g.AllowPrivate, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
 	}
 	opts := inventory.Options{Cache: g.cache, Full: st.Policy != policy || slices.Contains(st.Current, "scheduled"), Include: c.Includes, OSVURL: s.C.OSVURL, Catalog: s.Catalog, NPMCatalog: s.NPMCatalog}
+	if g.MirrorFor != 0 {
+		opts.OSVURL = ""
+	}
 	for _, f := range st.Report.Findings {
 		for _, src := range f.Sources {
 			opts.PreviousIDs = append(opts.PreviousIDs, src.ID)
@@ -132,9 +135,13 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	changed := st.SHA != sha || st.Policy != policy
 	active := map[string]string{}
 	present := map[string]bool{}
+	private := privateRepo(ctx, repo)
+	if g.MirrorFor != 0 && !private {
+		return errPrivacy
+	}
 	for _, p := range candidates {
 		present[p.Key()] = true
-		if !p.Private && !p.Ignored(c, st.Suppressions, now) {
+		if permitted(p, g, private, c.Execution.Backend) && !p.Ignored(c, st.Suppressions, now) {
 			// Invalidate earlier JS-only evidence for typed projects, while
 			// preserving the identity of unaffected Go and JavaScript repairs.
 			basis := []any{p.Finding, p.Related, p.Files, p.Runtime}
@@ -159,7 +166,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 				rec.Delivery.State = "human-adopted"
 			}
 		}
-		if !present[k] && rec.Delivery.State == "investigation-draft" && g.Publish {
+		if !present[k] && !rec.Private && rec.Delivery.State == "investigation-draft" && g.Publish {
 			if report.Coverage.Failed != 0 || report.ContextsTruncated {
 				rec.State = "needs-review"
 				st.Records[k] = rec
@@ -195,7 +202,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		if !s.live(st) {
 			return errRevoked
 		}
-		rec := Record{Impact: p.Impact, Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
+		rec := Record{Private: p.Private, Impact: p.Impact, Key: p.Key(), FindingID: p.Finding.ID, Notes: p.Notes(), State: "investigate", Evidence: "suspected"}
 		rec.Basis = active[p.Key()]
 		for _, related := range p.Related {
 			rec.Related = append(rec.Related, related.ID)
@@ -227,7 +234,8 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			st.Records[rec.Key] = rec
 			continue
 		}
-		if p.Private {
+		if !permitted(p, g, private, c.Execution.Backend) {
+			rec = Record{Key: p.Key(), Private: true}
 			rec.State = "private_validation_required"
 			st.Records[rec.Key] = rec
 			continue
@@ -285,7 +293,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.Status = "needs-review"
 		conclusion = "action_required"
 	}
-	if g.Publish && s.live(st) {
+	if g.Publish && g.MirrorFor == 0 && s.live(st) {
 		summary := fmt.Sprintf("Maintenance review %s. Inspected %d files, with %d unsupported, %d excluded and %d failed. Static inventory does not establish production reachability. See the authenticated repository report for details.", st.Status, report.Coverage.Completed, report.Coverage.Unsupported, report.Coverage.Excluded, report.Coverage.Failed)
 		if e := repo.Check(ctx, sha, conclusion, summary); e != nil {
 			problems = append(problems, e)
@@ -306,7 +314,12 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		rec.Reason = "Missing approved image or policy for validation profile " + job.Profile()
 		return errors.New("validation profile unavailable")
 	}
-	accepted := s.modelReview(ctx, g, st, p, rec)
+	if p.Private && g.MirrorFor != 0 {
+		if _, err := s.mirrorSource(ctx, g, st, repo); err != nil {
+			return err
+		}
+	}
+	accepted := p.Private || s.modelReview(ctx, g, st, p, rec)
 	recommendation := repair.Recommend(p, st.Report, rec.ModelState, rec.ModelNote)
 	rec.Recommendation = &recommendation
 	if !accepted {
@@ -401,7 +414,19 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if err := checkPublication(root, files, body, rec.Notes); err != nil {
 			return err
 		}
+		privateOnly := p.Private || !f.Substantiated
+		if privateOnly && !privateRepo(ctx, repo) {
+			return errPrivacy
+		}
+		if p.Private && g.MirrorFor != 0 {
+			if _, err := s.mirrorSource(ctx, g, st, repo); err != nil {
+				return err
+			}
+		}
 		if rec.Recreate && rec.Delivery.State == "closed" {
+			if privateOnly {
+				return errPrivacy
+			}
 			opener, ok := repo.(interface {
 				Reopen(context.Context, int, string) error
 			})
@@ -414,15 +439,18 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			rec.Delivery.State = "investigation-draft"
 		}
 		rec.Recreate = false
-		d, err := repo.Publish(ctx, forge.Proposal{Priority: rec.Priority, CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.UpdateLimit(f.Path, rec.Priority), ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
+		d, err := repo.Publish(ctx, forge.Proposal{PrivateOnly: privateOnly, Priority: rec.Priority, CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.UpdateLimit(f.Path, rec.Priority), ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
 		if err == nil {
 			rec.Delivery = d
 			rec.State = d.State
+			if p.Private {
+				return s.privateAdvisory(ctx, g, st, repo, rec)
+			}
 		}
 		return err
 	}
 	// A public draft must still have an independently scoped, allowlisted diff.
-	if p.Goal == nil && (rec.ModelState == "investigation_suggested" || !f.Substantiated) && c.PRs.Drafts && g.Publish && rec.Delivery.Head == "" {
+	if !p.Private && p.Goal == nil && (rec.ModelState == "investigation_suggested" || !f.Substantiated) && c.PRs.Drafts && g.Publish && rec.Delivery.Head == "" {
 		rec.Reason = "Pending baseline and candidate comparison."
 		if err := publish(p.Files, false); err != nil {
 			return err
@@ -481,6 +509,14 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	}
 	if f.Scope == "core-library" {
 		rec.Core = coreReport(g, st, p.Key(), job)
+	}
+	if p.Private {
+		rec.State = "needs-review"
+		rec.Reason = "Private investigation requires maintainer review before disclosure."
+		if !c.PRs.Drafts {
+			return nil
+		}
+		return publish(resultFiles, false)
 	}
 	if f.Scope == "core-library" && !rec.Core.Passed(time.Now()) {
 		rec.Reason = "Independent core-library verification is missing, expired or incomplete."

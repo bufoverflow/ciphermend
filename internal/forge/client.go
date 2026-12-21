@@ -66,7 +66,8 @@ type Client struct {
 	http  *http.Client
 	// Serialize publishers across Repo handles sharing this client. Distributed
 	// workers must also hold the controller's per-repository publication lease.
-	publish [64]sync.Mutex
+	publish    [64]sync.Mutex
+	advisories sync.Map // Disclosure keys already submitted, including ambiguous results.
 }
 
 type Repo struct {
@@ -78,7 +79,9 @@ type Repo struct {
 // auth is local to a single operation. Never reuse a worker's token to publish.
 type auth struct {
 	*Repo
-	token string
+	token       string
+	visibility  string
+	privateOnly bool
 }
 
 func New(appID int64, keyPEM []byte, baseURL string) (*Client, error) {
@@ -186,10 +189,20 @@ func (c *Client) call(ctx context.Context, method, path, token string, in, out a
 }
 
 func (a *auth) rest(ctx context.Context, method, path string, in, out any) error {
+	if a.privateOnly && method != http.MethodGet {
+		if err := a.identity(ctx); err != nil {
+			return err
+		}
+	}
 	return a.client.call(ctx, method, "/repos/"+a.name+path, a.token, in, out)
 }
 
 func (a *auth) graphql(ctx context.Context, query string, input any, out any) error {
+	if a.privateOnly {
+		if err := a.identity(ctx); err != nil {
+			return err
+		}
+	}
 	req := map[string]any{"query": query, "variables": map[string]any{"input": input}}
 	var result struct {
 		Errors []json.RawMessage
@@ -222,6 +235,12 @@ func (c *Client) Installation(ctx context.Context, installationID, repoID int64,
 func (r *Repo) DefaultBranch() string { return r.branch }
 
 func (r *Repo) authorize(ctx context.Context, permissions map[string]string) (*auth, error) {
+	return r.grant(ctx, permissions, false)
+}
+
+// The visibility constraint belongs to a single operation. A simultaneous
+// public workflow using this Repo must never be able to relax the constraint.
+func (r *Repo) grant(ctx context.Context, permissions map[string]string, privateOnly bool) (*auth, error) {
 	jwt, err := r.client.jwt()
 	if err != nil {
 		return nil, err
@@ -237,7 +256,7 @@ func (r *Repo) authorize(ctx context.Context, permissions map[string]string) (*a
 	if grant.Token == "" || !grant.Expires.After(time.Now()) {
 		return nil, errReply
 	}
-	a := &auth{Repo: r, token: grant.Token}
+	a := &auth{Repo: r, token: grant.Token, privateOnly: privateOnly}
 	if err := a.identity(ctx); err != nil {
 		return nil, err
 	}
@@ -248,15 +267,31 @@ func (r *Repo) authorize(ctx context.Context, permissions map[string]string) (*a
 // Scope the token by numeric ID, then verify the current name and default branch.
 func (a *auth) identity(ctx context.Context) error {
 	var repo struct {
-		ID     int64
-		Name   string `json:"full_name"`
-		Node   string `json:"node_id"`
-		Branch string `json:"default_branch"`
+		ID         int64
+		Name       string `json:"full_name"`
+		Node       string `json:"node_id"`
+		Branch     string `json:"default_branch"`
+		Private    *bool  `json:"private"`
+		Visibility string `json:"visibility"`
 	}
 	if err := a.rest(ctx, "GET", "", nil, &repo); err != nil {
 		return err
 	}
 	if repo.ID != a.id || !strings.EqualFold(repo.Name, a.name) || repo.Node == "" || repo.Branch == "" {
+		return ErrStale
+	}
+	a.visibility = ""
+	if repo.Private != nil {
+		switch {
+		case repo.Visibility == "private" && *repo.Private:
+			a.visibility = "private"
+		case repo.Visibility == "public" && !*repo.Private:
+			a.visibility = "public"
+		case repo.Visibility == "internal":
+			a.visibility = "internal"
+		}
+	}
+	if a.privateOnly && a.visibility != "private" {
 		return ErrStale
 	}
 	if a.node == "" {

@@ -11,7 +11,11 @@ import (
 // GitHub requires Contents write for convertPullRequestToDraft, including
 // when a previous validation is withdrawn without pushing a new commit.
 func (r *Repo) authorizePublication(ctx context.Context) (*auth, error) {
-	return r.authorize(ctx, map[string]string{"contents": "write", "pull_requests": "write", "checks": "write"})
+	return r.publicationGrant(ctx, false)
+}
+
+func (r *Repo) publicationGrant(ctx context.Context, privateOnly bool) (*auth, error) {
+	return r.grant(ctx, map[string]string{"contents": "write", "pull_requests": "write", "checks": "write"}, privateOnly)
 }
 
 // Publish serializes local mutations. Persist the Head only for successful
@@ -24,7 +28,7 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 	lock := &r.client.publish[r.id%int64(len(r.client.publish))]
 	lock.Lock()
 	defer lock.Unlock()
-	a, err := r.authorizePublication(ctx)
+	a, err := r.publicationGrant(ctx, p.PrivateOnly)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -173,6 +177,11 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 		_, err := a.check(ctx, 0, validationCheck, head, "action_required", "Investigation only. Independent support or required validation is incomplete.")
 		if err != nil {
 			return Delivery{}, err
+		}
+		if a.privateOnly {
+			if err := a.identity(ctx); err != nil {
+				return Delivery{}, err
+			}
 		}
 		return pr.delivery("investigation-draft"), nil
 	}
