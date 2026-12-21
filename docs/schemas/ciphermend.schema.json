@@ -6,13 +6,93 @@
   "$comment": "The runtime applies documented defaults recursively after structural validation. JSON Schema default keywords are annotations and do not apply defaults. The runtime must validate cron expressions, timezone names, registered profile IDs, glob semantics, and expiration. Provider credentials and other secrets do not belong in this configuration.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "version",
-    "execution",
-    "model",
-    "budget"
-  ],
+  "required": ["version"],
+  "if": { "required": ["updates"] },
+  "then": { "properties": { "reviews": { "not": { "required": ["deep"] } } } },
+  "else": { "required": ["execution", "model", "budget"] },
+  "$defs": {
+    "paths": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^{}\\\\\\u0000\\r\\n]+$"
+      }
+    },
+    "rule": { "type": "string", "pattern": "^[A-Za-z0-9*?][A-Za-z0-9_.*?-]{0,127}$" },
+    "update": {
+      "type": "object",
+      "required": ["directory"],
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^/(?:((?!\\.{1,2}(?:/|$))[^/*?{}\\[\\]\\\\:\\u0000\\r\\n]+)(?:/(?!\\.{1,2}(?:/|$))[^/*?{}\\[\\]\\\\:\\u0000\\r\\n]+)*)?$"
+        },
+        "exclude-paths": { "$ref": "#/$defs/paths" },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "interval": { "type": "string", "enum": ["daily", "weekly", "monthly"], "default": "weekly" }
+          }
+        },
+        "policy": { "type": "string", "const": "nist", "default": "nist" },
+        "open-pull-requests-limit": { "type": "integer", "minimum": 0 },
+        "groups": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["applies-to", "rules"],
+            "properties": {
+              "applies-to": { "type": "string", "enum": ["planned", "now"] },
+              "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" }, "minItems": 1, "maxItems": 64 }
+            }
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason"],
+            "anyOf": [{ "required": ["algorithm"] }, { "required": ["rule"] }, { "required": ["paths"] }],
+            "properties": {
+              "algorithm": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._/-]{0,95}$" },
+              "rule": { "$ref": "#/$defs/rule" },
+              "paths": { "$ref": "#/$defs/paths", "minItems": 1 },
+              "reason": { "type": "string", "pattern": "\\S" }
+            }
+          }
+        }
+      }
+    }
+  },
   "properties": {
+    "updates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/update" },
+      "description": "Updates share one schedule and use disjoint directories. Omitted execution, model and budget blocks select hosted, offline and zero USD respectively."
+    },
+    "disclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "public-repo": { "type": "string", "const": "private", "default": "private" },
+        "private-mirror": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$" }
+      }
+    },
+    "cooldown-days": { "type": "integer", "minimum": 0, "maximum": 3650, "default": 3 },
+    "urgent-limit": { "type": "integer", "minimum": 0, "default": 10 },
     "version": {
       "type": "integer",
       "const": 1
@@ -43,7 +123,7 @@
             "hosted",
             "github-actions"
           ],
-          "description": "Worker backend. The repository budget and review identity persist across backend changes. There is no default backend."
+          "description": "Worker backend. The repository budget and review identity persist across backend changes. The updates shorthand defaults to hosted when the execution block is omitted."
         }
       }
     },
@@ -58,7 +138,7 @@
           "type": "string",
           "minLength": 1,
           "pattern": "\\S",
-          "description": "Nonempty profile ID from the deployment registry. The runtime must resolve this ID. Never put a provider credential here. There is no default model profile."
+          "description": "Nonempty profile ID from the deployment registry. The runtime must resolve this ID. Never put a provider credential here. The updates shorthand defaults to offline when model is omitted."
         }
       }
     },
@@ -75,7 +155,7 @@
           "not": {
             "pattern": "\\s"
           },
-          "description": "Explicit monthly model-usage cap in USD, shared by hosted and Actions workers. Use a nonnegative decimal string with exactly two decimal places and no leading zeros. There is no default spend. The value 0.00 permits no paid model requests. Runner compute, Actions minutes, and storage sit outside this cap."
+          "description": "Explicit monthly model-usage cap in USD, shared by hosted and Actions workers. Use a nonnegative decimal string with exactly two decimal places and no leading zeros. The updates shorthand defaults to zero when budget is omitted. The value 0.00 permits no paid model requests. Runner compute, Actions minutes, and storage sit outside this cap."
         }
       }
     },
@@ -147,7 +227,7 @@
           "type": "integer",
           "minimum": 0,
           "default": 5,
-          "description": "Maximum number of open bot PRs for this repository, including drafts. Zero disables new PR creation."
+          "description": "Maximum planned bot PRs, including drafts. Zero also disables urgent PRs unless urgent-limit is set explicitly."
         },
         "investigation_drafts": {
           "type": "boolean",

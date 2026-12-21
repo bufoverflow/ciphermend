@@ -30,6 +30,7 @@ import (
 )
 
 const usage = `ciphermend <command> [flags]
+  doctor     check local configuration and scan coverage without publishing
   scan       inventory a local checkout and plan reviewed repairs
   validate   run planned repairs locally in an isolated Docker worker
   npm-catalog  fetch public registry metadata for explicit package@version pins
@@ -52,6 +53,8 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
+	case "doctor":
+		return doctor(ctx, fs, args[1:], out)
 	case "serve":
 		return serve(ctx, fs, args[1:])
 	case "reconcile":

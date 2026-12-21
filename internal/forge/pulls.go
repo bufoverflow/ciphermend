@@ -17,6 +17,7 @@ import (
 type Proposal struct {
 	Key, Title, Body, BaseSHA, Scope, Package, Fixed, ExpectedHead string
 	ReleaseNotes                                                   string
+	Priority                                                       string
 	Files                                                          map[string][]byte
 	Ready                                                          bool
 	CoreApproved                                                   bool // Controller verified independent evidence for this exact patch.
@@ -34,6 +35,7 @@ const (
 	branchPrefix = "ciphermend/"
 	begin        = "<!-- ciphermend:begin -->"
 	end          = "<!-- ciphermend:end -->"
+	urgentMarker = "<!-- ciphermend:priority:now -->"
 )
 
 func (p Proposal) branch() string {
@@ -77,6 +79,9 @@ func protectedPath(file string) bool {
 }
 
 func (p Proposal) validate() error {
+	if p.Priority != "" && p.Priority != "planned" && p.Priority != "now" {
+		return errors.New("invalid proposal priority")
+	}
 	if p.Ready && p.Scope == "core-library" && !p.CoreApproved {
 		return errors.New("core-library promotion requires independent verification")
 	}
@@ -99,10 +104,23 @@ func (p Proposal) validate() error {
 
 func (p Proposal) section() string {
 	body := strings.TrimSpace(p.Body)
+	if p.Priority == "now" {
+		body = urgentMarker + "\n" + body
+	}
 	if p.ReleaseNotes != "" {
 		body += "\n\n## Release preparation\n\n" + strings.TrimSpace(p.ReleaseNotes)
 	}
 	return begin + "\n" + body + "\n" + end
+}
+
+// Prior releases have no priority marker. A marker in a maintainer's text
+// outside the managed region cannot promote a PR to the urgent pool.
+func (pr pull) urgent() bool {
+	if _, ok := replaceSection(pr.Body, ""); !ok {
+		return false
+	}
+	_, section, _ := strings.Cut(pr.Body, begin)
+	return strings.HasPrefix(strings.TrimSpace(section), urgentMarker+"\n")
 }
 
 // Refuse to edit the body if a maintainer removed or duplicated a boundary.
@@ -121,15 +139,16 @@ type side struct {
 }
 
 type pull struct {
-	Number      int
-	Node        string `json:"node_id"`
-	URL         string `json:"html_url"`
-	User        struct{ Login, Type string }
-	Head, Base  side
-	Body, State string
-	MergedAt    string `json:"merged_at"`
-	Draft       bool
-	Labels      []struct{ Name string }
+	Number             int
+	Node               string `json:"node_id"`
+	URL                string `json:"html_url"`
+	User               struct{ Login, Type string }
+	Head, Base         side
+	Title, Body, State string
+	MergedAt           string `json:"merged_at"`
+	Merged             bool
+	Draft              bool
+	Labels             []struct{ Name string }
 }
 
 func (pr pull) delivery(state string) Delivery {
@@ -227,7 +246,7 @@ func (a *auth) beforeCreate(ctx context.Context, bot string, p Proposal) (Delive
 			return Delivery{}, err
 		}
 		for _, pr := range prs {
-			if pr.User.Login == bot {
+			if pr.User.Login == bot && pr.urgent() == (p.Priority == "now") {
 				open++
 			}
 			match, err := a.equivalent(ctx, pr, p)

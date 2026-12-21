@@ -307,7 +307,11 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 // Ignored suppresses a grouped upgrade only when every independent basis is suppressed.
 func (p Candidate) Ignored(c config.Config, entries map[string]config.Ignore, now time.Time) bool {
 	for _, f := range append([]inventory.Finding{p.Finding}, p.Related...) {
-		if c.Ignored(f.ID, f.RuleID, now) {
+		alg := ""
+		if p.Policy != nil {
+			alg = p.Policy.Algorithm
+		}
+		if c.Ignored(f.ID, f.RuleID, now) || c.UpdateIgnored(f.Path, alg, f.RuleID) {
 			continue
 		}
 		i, ok := entries[f.ID]

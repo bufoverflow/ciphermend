@@ -185,3 +185,17 @@ Read `core_gates.subject` from the authenticated repository status. The verifier
 Use the [Go evidence contract](../internal/gates) to construct an attestation with that subject, UTC issue and expiry times at most seven days apart, and the five check statuses. Sign `Attestation.SigningBytes()` with the verifier's private key and serialize a JSON array of `Entry` values. Use `pass`, `fail` or `not-run` for each check. Maximum 256 entries and 1 MiB per file. The controller never needs the private key. A key change invalidates earlier reviews. Expired reviews trigger reconciliation. The authenticated release queue also checks validity on read.
 
 The publisher limits each proposal to 20 files and 4 MiB total content and blocks common CI, build and ownership paths. Branch rules still apply to all PRs.
+
+### Maintainer commands
+
+Subscribe to issue comment creation events for PR commands. Ciphermend checks the webhook signature, installation, repository, sender, current write access, bot ownership, managed section and exact branch head. The only accepted input is one command on its own line.
+
+| Comment | Effect |
+| --- | --- |
+| `@ciphermend review` | Recheck the current default branch and validation evidence. |
+| `@ciphermend rebase` | Regenerate against the current default branch and respect any human edits. |
+| `@ciphermend recreate` | Request review and reopen only an unchanged bot-owned closed draft whose branch still exists. |
+| `@ciphermend ignore` | Persist suppression of every finding covered by this PR. |
+| `@ciphermend unignore` | Clear the PR's stored suppressions. Configuration rules still apply. |
+
+Edited comments, bots, commands from readers and unrelated issues have no effect. A repeated comment ID has no second effect. Obsolete drafts are closed after a complete review with a matching head. Ciphermend keeps the branch. The publication guard counts the changed span after trimming shared leading and trailing lines, including deletions. Distant edits can exceed the conservative 800-line limit. The guard rejects common private-key and credential markers. Use repository secret scanning for broader coverage.

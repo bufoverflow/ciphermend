@@ -1,0 +1,17 @@
+version: 1
+updates:
+  - directory: "/"
+    schedule:
+      interval: "weekly"
+    policy: "nist"
+    open-pull-requests-limit: 5
+    groups:
+      tls-config:
+        applies-to: "planned"
+        rules: ["proto.tls.*"]
+    ignore:
+      - algorithm: "SHA-1"
+        paths: ["tools/git-objects/**"]
+        reason: "Git object IDs. This is not a security use."
+disclosure:
+  public-repo: "private"

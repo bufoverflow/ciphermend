@@ -1,7 +1,7 @@
 GO ?= go
 GOFMT ?= gofmt
 ROOT ?= .
-GO_DIRS := cmd internal examples
+GO_DIRS := cmd internal examples tools/native
 
 .PHONY: build help check verify fmt fmt-check vet test test-race examples scan cbom test-docker clean
 

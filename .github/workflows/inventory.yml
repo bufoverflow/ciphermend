@@ -1,0 +1,117 @@
+name: Ciphermend inventory
+on:
+  workflow_call:
+    inputs:
+      osv:
+        type: boolean
+        default: false
+      registry:
+        type: boolean
+        default: false
+      alerts:
+        type: boolean
+        default: false
+    secrets:
+      OPERATOR_READ_TOKEN:
+        required: false
+
+permissions: {}
+concurrency:
+  group: ciphermend-inventory-${{ github.repository_id }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      summary: ${{ steps.inventory.outputs.summary }}
+      alerts: ${{ steps.inventory.outputs.alerts }}
+    steps:
+      - &operator
+        name: Fetch trusted scanner from the called workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: operator
+          persist-credentials: false
+          token: ${{ secrets.OPERATOR_READ_TOKEN || github.token }}
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build from the pinned operator module
+        working-directory: operator
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+        run: go build -mod=readonly -trimpath -o "$RUNNER_TEMP/scan" ./tools/native/scan
+      - name: Read the exact target revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Scan without executing target code
+        id: inventory
+        env:
+          CHECK_OSV: ${{ inputs.osv }}
+          CHECK_REGISTRY: ${{ inputs.registry }}
+          REGISTRY_KEY: ${{ vars.CIPHERMEND_REGISTRY_KEY }}
+          REGISTRY_DIGEST: ${{ vars.CIPHERMEND_REGISTRY_DIGEST }}
+          UPLOAD_ALERTS: ${{ inputs.alerts }}
+        run: '"$RUNNER_TEMP/scan"'
+
+  dashboard:
+    needs: scan
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - *operator
+      - *go
+      - &publisher
+        name: Build trusted publisher without external modules
+        working-directory: operator
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+        run: go build -mod=readonly -trimpath -o "$RUNNER_TEMP/publish" ./tools/native/publish
+      - name: Maintain the repository dashboard
+        env:
+          MODE: dashboard
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ needs.scan.outputs.summary }}
+        run: '"$RUNNER_TEMP/publish"'
+
+  alerts:
+    needs: scan
+    if: inputs.alerts
+    permissions:
+      contents: read
+      security-events: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - *operator
+      - *go
+      - *publisher
+      - name: Submit public advisory results for this commit
+        env:
+          MODE: alerts
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ needs.scan.outputs.summary }}
+          ALERTS: ${{ needs.scan.outputs.alerts }}
+        run: '"$RUNNER_TEMP/publish"'

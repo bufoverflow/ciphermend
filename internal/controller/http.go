@@ -208,7 +208,16 @@ type eventBody struct {
 		}
 		Merged bool
 	} `json:"pull_request"`
-	Sender struct{ Login string }
+	Sender struct{ Login, Type string }
+	Issue  struct {
+		Number int
+		Pull   *struct{} `json:"pull_request"`
+	}
+	Comment struct {
+		ID   int64
+		Body string
+		User struct{ Login, Type string }
+	}
 }
 
 var conflict = errors.New("delivery conflict")
@@ -246,6 +255,10 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 	var payload eventBody
 	if key == "" || len(key) > 128 || kind == "" || json.Unmarshal(raw, &payload) != nil {
 		fail(w, 400, "invalid_event")
+		return
+	}
+	if kind == "issue_comment" {
+		s.comment(w, r, payload)
 		return
 	}
 	var cancel []int64

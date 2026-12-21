@@ -88,6 +88,10 @@ type Service struct {
 	active      sync.Map
 }
 type Record struct {
+	Recreate       bool                `json:"recreate,omitempty"`
+	FirstSeen      time.Time           `json:"first_seen,omitzero"`
+	Priority       string              `json:"priority,omitempty"`
+	Group          string              `json:"group,omitempty"`
 	Core           *gates.Report       `json:"core_gates,omitempty"`
 	Release        *repair.ReleasePlan `json:"release_plan,omitempty"`
 	Program        string              `json:"generated_program,omitempty"`

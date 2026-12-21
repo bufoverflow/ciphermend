@@ -130,7 +130,9 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	st.Deferred = false
 	changed := st.SHA != sha || st.Policy != policy
 	active := map[string]string{}
+	present := map[string]bool{}
 	for _, p := range candidates {
+		present[p.Key()] = true
 		if !p.Private && !p.Ignored(c, st.Suppressions, now) {
 			// Invalidate earlier JS-only evidence for typed projects, while
 			// preserving the identity of unaffected Go and JavaScript repairs.
@@ -156,7 +158,26 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 				rec.Delivery.State = "human-adopted"
 			}
 		}
-		if active[k] != "" || rec.Delivery.State == "human-adopted" {
+		if !present[k] && rec.Delivery.State == "investigation-draft" && g.Publish {
+			if report.Coverage.Failed != 0 || report.ContextsTruncated {
+				rec.State = "needs-review"
+				st.Records[k] = rec
+				continue
+			}
+			if closer, ok := repo.(obsoleteRemote); ok {
+				if !s.live(st) || !s.registryCurrent(ref) {
+					return errRevoked
+				}
+				if err := closer.CloseObsolete(ctx, rec.Delivery.Number, rec.Delivery.Head, sha); err != nil {
+					if !errors.Is(err, forge.ErrStale) {
+						return err
+					}
+					rec.Delivery.State = "human-adopted"
+					rec.State = rec.Delivery.State
+				}
+			}
+		}
+		if present[k] || rec.Delivery.State == "human-adopted" {
 			st.Records[k] = rec
 		} else {
 			delete(st.Records, k)
@@ -178,7 +199,18 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		for _, related := range p.Related {
 			rec.Related = append(rec.Related, related.ID)
 		}
-		prior := st.Records[p.Key()].Delivery
+		previous := st.Records[p.Key()]
+		prior := previous.Delivery
+		rec.FirstSeen = previous.FirstSeen
+		if rec.FirstSeen.IsZero() || previous.Basis != rec.Basis {
+			rec.FirstSeen = now
+		}
+		rec.Priority = "planned"
+		if p.Policy != nil {
+			rec.Priority = p.Policy.Priority
+		}
+		rec.Group = c.UpdateGroup(p.Finding.Path, p.Finding.RuleID, rec.Priority)
+		rec.Recreate = previous.Recreate
 		if prior.State == "human-adopted" {
 			rec.Delivery = prior
 			rec.State = prior.State
@@ -189,6 +221,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			rec.Evidence = "substantiated"
 		}
 		if p.Ignored(c, st.Suppressions, now) {
+			rec.Delivery = prior
 			rec.State = "suppressed"
 			st.Records[rec.Key] = rec
 			continue
@@ -198,8 +231,14 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			st.Records[rec.Key] = rec
 			continue
 		}
-		if prior.State == "ready-for-review" || prior.State == "investigation-draft" {
+		if prior.State == "ready-for-review" || prior.State == "investigation-draft" || prior.State == "closed" && rec.Recreate {
 			rec.Delivery = prior
+		}
+		if p.Policy != nil && rec.Priority == "planned" && prior.Number == 0 && now.Before(rec.FirstSeen.AddDate(0, 0, c.CooldownDays)) {
+			rec.State = "cooldown"
+			rec.Reason = "Waiting for planned migration cooldown."
+			st.Records[rec.Key] = rec
+			continue
 		}
 		if e := s.process(ctx, g, st, repo, root, p, &rec, opts); e != nil {
 			problems = append(problems, e)
@@ -355,7 +394,23 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if ready && f.Scope == "core-library" && !approved {
 			return errors.New("independent evidence expired before publication")
 		}
-		d, err := repo.Publish(ctx, forge.Proposal{CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.PRs.Limit, ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
+		if err := checkPublication(root, files, body, rec.Notes); err != nil {
+			return err
+		}
+		if rec.Recreate && rec.Delivery.State == "closed" {
+			opener, ok := repo.(interface {
+				Reopen(context.Context, int, string) error
+			})
+			if !ok {
+				return errors.New("reopening is unavailable")
+			}
+			if err := opener.Reopen(ctx, rec.Delivery.Number, rec.Delivery.Head); err != nil {
+				return err
+			}
+			rec.Delivery.State = "investigation-draft"
+		}
+		rec.Recreate = false
+		d, err := repo.Publish(ctx, forge.Proposal{Priority: rec.Priority, CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.UpdateLimit(f.Path, rec.Priority), ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
 		if err == nil {
 			rec.Delivery = d
 			rec.State = d.State

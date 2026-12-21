@@ -61,9 +61,13 @@ type Limits struct {
 	Artifact *int64   `yaml:"artifact_growth_bytes" json:"artifact_growth_bytes,omitempty"`
 }
 type Config struct {
-	Version             int    `yaml:"version" json:"version"`
-	LibraryUpgrades     string `yaml:"library-upgrades" json:"library-upgrades"`
-	MaxReplacementBytes int64  `yaml:"max-replacement-bytes" json:"max-replacement-bytes"`
+	Version             int        `yaml:"version" json:"version"`
+	Updates             []Update   `yaml:"updates" json:"updates,omitempty"`
+	Disclosure          Disclosure `yaml:"disclosure" json:"disclosure"`
+	CooldownDays        int        `yaml:"cooldown-days" json:"cooldown-days"`
+	UrgentLimit         int        `yaml:"urgent-limit" json:"urgent-limit"`
+	LibraryUpgrades     string     `yaml:"library-upgrades" json:"library-upgrades"`
+	MaxReplacementBytes int64      `yaml:"max-replacement-bytes" json:"max-replacement-bytes"`
 	Execution           struct {
 		Backend string `yaml:"backend" json:"backend"`
 	} `yaml:"execution" json:"execution"`
@@ -100,6 +104,9 @@ type Config struct {
 
 func Defaults() Config {
 	var c Config
+	c.Disclosure.PublicRepo = "private"
+	c.CooldownDays = 3
+	c.UrgentLimit = 10
 	c.LibraryUpgrades = "auto"
 	c.Reviews.Deep = Deep{true, "0 9 * * 1", "UTC"}
 	c.Reviews.Push = true
@@ -114,7 +121,7 @@ func Defaults() Config {
 	return c
 }
 
-func inspect(n *yaml.Node, depth int) error {
+func inspect(n *yaml.Node, depth int, groupNames bool) error {
 	if depth > 12 || n.Kind == yaml.AliasNode || n.Anchor != "" || n.Tag == "!!null" || n.Style&yaml.TaggedStyle != 0 {
 		return errors.New("invalid YAML node, alias or deep nesting")
 	}
@@ -124,8 +131,11 @@ func inspect(n *yaml.Node, depth int) error {
 			if k.Tag != "!!str" {
 				return errors.New("keys must be strings")
 			}
+			if groupNames {
+				continue
+			}
 			switch k.Value {
-			case "version", "open_limit", "artifact_growth_bytes", "max-replacement-bytes":
+			case "version", "open_limit", "artifact_growth_bytes", "max-replacement-bytes", "urgent-limit", "cooldown-days", "open-pull-requests-limit":
 				if v.Tag != "!!int" {
 					return errors.New("expected integer")
 				}
@@ -136,7 +146,8 @@ func inspect(n *yaml.Node, depth int) error {
 				if _, err := time.Parse(time.RFC3339, v.Value); err != nil {
 					return err
 				}
-			case "cron", "timezone", "backend", "profile", "javascript", "mode", "reason", "finding_id", "rule_id", "library-upgrades":
+			case "cron", "timezone", "backend", "profile", "javascript", "mode", "reason", "finding_id", "rule_id", "library-upgrades",
+				"directory", "interval", "policy", "applies-to", "rule", "algorithm", "public-repo", "private-mirror":
 				if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
 					return errors.New("expected nonempty string")
 				}
@@ -144,7 +155,10 @@ func inspect(n *yaml.Node, depth int) error {
 				if v.Tag != "!!bool" {
 					return errors.New("expected boolean")
 				}
-			case "include", "exclude":
+			case "include", "exclude", "paths", "rules", "exclude-paths":
+				if v.Kind != yaml.SequenceNode {
+					return errors.New("expected a list of strings")
+				}
 				for _, p := range v.Content {
 					if p.Tag != "!!str" {
 						return errors.New("glob must be a string")
@@ -153,8 +167,9 @@ func inspect(n *yaml.Node, depth int) error {
 			}
 		}
 	}
-	for _, kid := range n.Content {
-		if err := inspect(kid, depth+1); err != nil {
+	for i, kid := range n.Content {
+		names := !groupNames && n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].Value == "groups"
+		if err := inspect(kid, depth+1, names); err != nil {
 			return err
 		}
 	}
@@ -170,16 +185,22 @@ func Parse(data []byte) (Config, error) {
 	if err := yaml.Unmarshal(data, &tree); err != nil {
 		return c, err
 	}
-	if err := inspect(&tree, 0); err != nil {
+	if err := inspect(&tree, 0, false); err != nil {
 		return c, err
+	}
+	if len(tree.Content) != 1 || tree.Content[0].Kind != yaml.MappingNode {
+		return c, errors.New("expected a configuration object")
 	}
 	d := yaml.NewDecoder(bytes.NewReader(data))
 	d.KnownFields(true)
 	if err := d.Decode(&c); err != nil {
 		return c, err
 	}
-	if err := d.Decode(&tree); err != io.EOF {
+	if err := d.Decode(new(yaml.Node)); err != io.EOF {
 		return c, errors.New("expected a single configuration document")
+	}
+	if err := c.configureUpdates(tree.Content[0]); err != nil {
+		return c, err
 	}
 	if c.Version != 1 || (c.Execution.Backend != "hosted" && c.Execution.Backend != "github-actions") || c.Model.Profile == "" || c.Release.Mode != "prepare" || c.PRs.Limit < 0 {
 		return c, errors.New("invalid version, execution, model, release or PR setting")
@@ -252,7 +273,11 @@ func (c Config) Includes(path string) bool {
 		}
 		return false
 	}
-	return match(c.Scope.Include) && !match(c.Scope.Exclude)
+	if !match(c.Scope.Include) || match(c.Scope.Exclude) {
+		return false
+	}
+	u, _ := c.updateFor(path)
+	return len(c.Updates) == 0 || u != nil
 }
 func (c Config) Ignored(finding, rule string, now time.Time) bool {
 	for _, i := range c.Ignore {
