@@ -18,7 +18,7 @@ var nodeAPIs = map[string]string{
 	"createECDH": "key agreement", "createDiffieHellman": "key agreement", "diffieHellman": "key agreement",
 	"generateKey": "key generation", "generateKeySync": "key generation", "generateKeyPair": "key generation", "generateKeyPairSync": "key generation",
 	"createSecretKey": "key handling", "createPrivateKey": "key handling", "createPublicKey": "key handling",
-	"timingSafeEqual": "comparison",
+	"timingSafeEqual": "comparison", "encapsulate": "key encapsulation", "decapsulate": "key encapsulation",
 }
 
 func jsPurpose(api string) string {
@@ -125,6 +125,22 @@ func (s *jsScope) webAlgorithm(api string, arg js.Expression) string {
 	return algorithm
 }
 
+// Only catalogued key types can appear in the cross-repository inventory.
+var keyPairAlgorithms = func() map[string]string {
+	m := map[string]string{"rsa": "RSA", "rsa-pss": "RSA-PSS", "ec": "EC", "dh": "DH", "dsa": "DSA",
+		"ed25519": "Ed25519", "ed448": "Ed448", "x25519": "X25519", "x448": "X448"}
+	for _, id := range []string{"ml-kem-512", "ml-kem-768", "ml-kem-1024", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"} {
+		m[id] = strings.ToUpper(id)
+	}
+	for _, family := range []string{"SHA2", "SHAKE"} {
+		for _, param := range []string{"128s", "128f", "192s", "192f", "256s", "256f"} {
+			id := "SLH-DSA-" + family + "-" + param
+			m[strings.ToLower(id)] = id
+		}
+	}
+	return m
+}()
+
 // Select the documented algorithm argument. Passwords, key data and arbitrary
 // strings never become names, even when they resemble algorithm literals.
 func (s *jsScope) jsAlgorithm(api string, args []js.Expression) string {
@@ -164,8 +180,10 @@ func (s *jsScope) jsAlgorithm(api string, args []js.Expression) string {
 			}
 			return "PBKDF2-HMAC-" + hash
 		}
-	case "generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync":
-		return map[string]string{"rsa": "RSA", "rsa-pss": "RSA-PSS", "ed25519": "Ed25519", "x25519": "X25519", "aes": "AES", "hmac": "HMAC"}[name]
+	case "generateKey", "generateKeySync":
+		return map[string]string{"aes": "AES", "hmac": "HMAC"}[name]
+	case "generateKeyPair", "generateKeyPairSync":
+		return keyPairAlgorithms[name]
 	case "argon2", "argon2Sync":
 		return map[string]string{"argon2d": "Argon2d", "argon2i": "Argon2i", "argon2id": "Argon2id"}[name]
 	}

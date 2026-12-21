@@ -129,6 +129,12 @@ Verify `GET /healthz`, the repository status and the source SHA before turning o
 
 The [worker contract](internal/worker/README.md) explains trust boundaries, file limits, test requirements and the offline proxy. Review ordinary repository CI before allowing branch publication. A draft PR can trigger workflows.
 
+### Company inventory
+
+Add `"portfolios": [{"installation_id": 67890, "api_token_env": "COMPANY_INVENTORY_KEY"}]` to the controller settings. Use a distinct random secret of at least 24 bytes for each reader. Send it as an HTTPS bearer token to `GET /v1/installations/67890/inventory`. Only that installation's enrolled repositories contribute. Repository API keys cannot access the aggregate and the reader cannot trigger reviews.
+
+The view refreshes from a consistent snapshot of the latest scans. It groups algorithms by purpose, counts sites and repositories, lists affected repository IDs and exposes unresolved observations, scan times and coverage. Totals exclude stale, unscanned and disabled rows. Inspect those statuses before interpreting a zero. Follow up with the per-repository inventory to see locations and dependencies. Static evidence cannot prove deployment coverage. The Node adapter also recognizes [asymmetric key types](https://nodejs.org/api/crypto.html) including ML-KEM, ML-DSA and SLH-DSA.
+
 ### Repository API
 
 Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administrative routes separately at the proxy. Replace `{id}` with the numeric GitHub repository ID.

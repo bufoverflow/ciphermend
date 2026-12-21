@@ -27,6 +27,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/worker-sessions/exchange", s.exchange)
 	mux.HandleFunc("/v1/jobs/{job}/{operation}", s.job)
 	mux.HandleFunc("/v1/repositories/{id}/{view}", s.repoAPI)
+	mux.HandleFunc("GET /v1/installations/{id}/inventory", s.portfolioAPI)
 	mux.HandleFunc("GET /v1/findings/{finding}", s.finding)
 	mux.HandleFunc("POST /v1/findings/{finding}/suppressions", s.finding)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

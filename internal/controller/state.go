@@ -28,6 +28,7 @@ import (
 )
 
 type Settings struct {
+	Portfolios []PortfolioGrant         `json:"portfolios,omitempty"`
 	AppID      int64                    `json:"app_id"`
 	BaseURL    string                   `json:"public_url"`
 	Workflow   string                   `json:"workflow_ref"`
@@ -64,6 +65,7 @@ type Remote interface {
 	Dispatch(context.Context, string, string, map[string]string) (int64, error)
 }
 type Service struct {
+	readers     map[int64]string
 	DB          *bolt.DB
 	C           Settings
 	Secret      []byte
@@ -96,6 +98,7 @@ type Record struct {
 	Delivery       forge.Delivery `json:"delivery"`
 }
 type State struct {
+	InventoryAt       time.Time                `json:"inventory_at,omitzero"`
 	ID                int64                    `json:"id"`
 	Installation      int64                    `json:"installation_id"`
 	Name              string                   `json:"name"`
@@ -252,6 +255,9 @@ func (s *Service) Init(client *forge.Client) error {
 			}
 		}
 		s.Grants[g.ID] = g
+	}
+	if err := s.registerReaders(tokens); err != nil {
+		return err
 	}
 	return s.DB.Update(func(tx *bolt.Tx) error {
 		for id, g := range s.Grants {

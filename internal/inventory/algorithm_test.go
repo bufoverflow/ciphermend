@@ -137,3 +137,28 @@ hashlib.new(name)
 		})
 	}
 }
+
+func TestNodeKeyPairInventory(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "fixture.mjs", `import {generateKeyPairSync as makePair, encapsulate} from "node:crypto"
+makePair('slh-dsa-shake-256f')
+makePair('ml-kem-768')
+makePair('ml-dsa-65')
+makePair('ec')
+makePair('not-a-public-key-type')
+encapsulate(key)
+`)
+	r := scan(t, dir, Options{})
+	want := []string{"SLH-DSA-SHAKE-256f", "ML-KEM-768", "ML-DSA-65", "EC", "", ""}
+	if len(r.Uses) != len(want) {
+		t.Fatalf("got %d observations", len(r.Uses))
+	}
+	for i, u := range r.Uses {
+		if u.Algorithm != want[i] {
+			t.Errorf("observation %d got %q", i, u.Algorithm)
+		}
+	}
+	if r.Uses[5].Purpose != "key encapsulation" {
+		t.Error("missing encapsulation observation")
+	}
+}

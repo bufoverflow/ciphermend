@@ -114,7 +114,6 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	}
 	old := st.Records
 	st.Records = maps.Clone(old)
-	st.Report = report
 	st.Deferred = false
 	changed := st.SHA != sha || st.Policy != policy
 	active := map[string]string{}
@@ -150,7 +149,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			delete(st.Records, k)
 		}
 	}
-	st.SHA = sha
+	st.SHA, st.Report, st.InventoryAt = sha, report, time.Now().UTC()
 	st.Policy = policy
 	var problems []error
 	requiresReview := false
