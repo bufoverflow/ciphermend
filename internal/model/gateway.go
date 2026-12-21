@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bufoverflow/ciphermend/internal/vault"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -38,6 +39,7 @@ type Operation struct {
 	Quote, Actual                 int64
 	Version                       int64
 	Created                       time.Time
+	Purged                        bool             `json:",omitempty"`
 	Answer                        string           `json:",omitempty"`
 	Model                         string           `json:",omitempty"`
 	Chat                          *ChatPricing     `json:",omitempty"`
@@ -54,7 +56,11 @@ func get(tx *bolt.Tx, b, k []byte, out any) error {
 		return nil
 	}
 	if v := bucket.Get(k); v != nil {
-		return json.Unmarshal(v, out)
+		data, err := vault.Open(tx, b, k, v)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, out)
 	}
 	return nil
 }
@@ -64,6 +70,10 @@ func save(tx *bolt.Tx, b, k []byte, v any) error {
 		return err
 	}
 	bucket, err := tx.CreateBucketIfNotExists(b)
+	if err != nil {
+		return err
+	}
+	data, err = vault.Seal(tx, b, k, data)
 	if err != nil {
 		return err
 	}
@@ -178,6 +188,11 @@ func (l Ledger) settle(id int64, opID string, version, actual int64, answer stri
 				return e
 			}
 		}
+		// A response can race an uninstall. Settle its cost without
+		// reintroducing provider content into a revoked grant.
+		if op.Purged {
+			op.purge()
+		}
 		if e := save(tx, periods, key(id, op.Month), p); e != nil {
 			return e
 		}
@@ -196,7 +211,7 @@ func (l Ledger) hold(id int64, opID string, r route) error {
 		if err := get(tx, operations, key(id, opID), &op); err != nil {
 			return err
 		}
-		if op.ID != opID || op.State != "dispatching" {
+		if op.ID != opID || op.State != "dispatching" || op.Purged {
 			return ErrConflict
 		}
 		op.Route = r
@@ -214,7 +229,11 @@ func (l Ledger) Pending(id int64) (out []Operation, err error) {
 		cur := b.Cursor()
 		for k, v := cur.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cur.Next() {
 			var op Operation
-			if e := json.Unmarshal(v, &op); e != nil {
+			data, err := vault.Open(tx, operations, k, v)
+			if err != nil {
+				return err
+			}
+			if e := json.Unmarshal(data, &op); e != nil {
 				return e
 			}
 			if op.State != "settled" {

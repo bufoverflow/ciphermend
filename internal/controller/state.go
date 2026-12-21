@@ -24,11 +24,13 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
 	"github.com/bufoverflow/ciphermend/internal/repair"
+	"github.com/bufoverflow/ciphermend/internal/vault"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 	bolt "go.etcd.io/bbolt"
 )
 
 type Settings struct {
+	Paused      bool                     `json:"paused,omitempty"`
 	Registry    string                   `json:"registry_file,omitempty"`
 	RegistryKey string                   `json:"registry_public_key,omitempty"`
 	Portfolios  []PortfolioGrant         `json:"portfolios,omitempty"`
@@ -124,6 +126,8 @@ type Record struct {
 	Delivery       forge.Delivery      `json:"delivery"`
 }
 type State struct {
+	AdvisoryQueued    time.Time           `json:"public_advisory_queued,omitzero"`
+	AdvisoryActive    time.Time           `json:"public_advisory_active,omitzero"`
 	Prepared          map[string]Prepared `json:"prepared_releases,omitempty"`
 	Drafts            map[string]string   `json:"advisory_deliveries,omitempty"`
 	modelFindings     int
@@ -162,7 +166,11 @@ func read(tx *bolt.Tx, id int64) (State, error) {
 	if b == nil || b.Get(idKey(id)) == nil {
 		return st, os.ErrNotExist
 	}
-	err := json.Unmarshal(b.Get(idKey(id)), &st)
+	data, err := vault.Open(tx, repoBucket, idKey(id), b.Get(idKey(id)))
+	if err != nil {
+		return st, err
+	}
+	err = json.Unmarshal(data, &st)
 	return st, err
 }
 func write(tx *bolt.Tx, st State) error {
@@ -171,6 +179,10 @@ func write(tx *bolt.Tx, st State) error {
 		return err
 	}
 	v, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	v, err = vault.Seal(tx, repoBucket, idKey(st.ID), v)
 	if err != nil {
 		return err
 	}
@@ -243,9 +255,13 @@ func (s *Service) Init(client *forge.Client) error {
 	if s.C.Image == "" && s.C.JSImage == "" || s.C.Image != "" && !pin.MatchString(s.C.Image) || s.C.JSImage != "" && !pin.MatchString(s.C.JSImage) {
 		return errors.New("expected a digest-pinned validation image")
 	}
-	tokens := map[string]bool{string(s.Secret): true}
+	stateKey := os.Getenv("CIPHERMEND_STATE_KEY")
+	if stateKey == string(s.Secret) {
+		return errors.New("state encryption key cannot be used as a webhook credential")
+	}
+	tokens := map[string]bool{string(s.Secret): true, stateKey: true}
 	for name, p := range s.C.Profiles {
-		if name == "offline" || name == "" || p.Validate() != nil || os.Getenv(p.TokenEnv) == "" || os.Getenv(p.TokenEnv) == string(s.Secret) {
+		if name == "offline" || name == "" || p.Validate() != nil || os.Getenv(p.TokenEnv) == "" || os.Getenv(p.TokenEnv) == stateKey || os.Getenv(p.TokenEnv) == string(s.Secret) {
 			return errors.New("invalid model profile")
 		}
 		tokens[os.Getenv(p.TokenEnv)] = true
@@ -302,11 +318,26 @@ func (s *Service) Init(client *forge.Client) error {
 	return s.DB.Update(func(tx *bolt.Tx) error {
 		for id, g := range s.Grants {
 			st, e := read(tx, id)
+			if (errors.Is(e, os.ErrNotExist) || e == nil && st.Installation != g.Installation) && model.HasHistory(tx, id) {
+				return errors.New("cannot reassign an existing model ledger across installations")
+			}
 			if errors.Is(e, os.ErrNotExist) || e == nil && (st.Installation != g.Installation || st.Name != g.Name) {
+				if err := clearAudit(tx, id); err != nil {
+					return err
+				}
+				if err := model.PurgeResponses(tx, id); err != nil {
+					return err
+				}
 				st = State{ID: id, Installation: g.Installation, Name: g.Name, Config: config.Defaults(), Records: map[string]Record{}}
 			} else if e != nil {
 				return e
 			}
+			if g.MirrorFor != 0 {
+				if err := clearAudit(tx, id); err != nil {
+					return err
+				}
+			}
+			st.requeueAdvisory()
 			st.Running = false
 			st.Fence++
 			st.enqueue("startup")
@@ -318,6 +349,10 @@ func (s *Service) Init(client *forge.Client) error {
 	})
 }
 func (s *Service) Start(ctx context.Context) {
+	if s.C.Paused {
+		<-ctx.Done()
+		return
+	}
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	var wg sync.WaitGroup
@@ -393,6 +428,7 @@ func (s *Service) Start(ctx context.Context) {
 				cur.Status = "running"
 				cur.Current = cur.Pending
 				cur.Pending = nil
+				cur.AdvisoryActive, cur.AdvisoryQueued = cur.AdvisoryQueued, time.Time{}
 				st = *cur
 				return nil
 			})
@@ -427,11 +463,17 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 func (s *Service) finish(local State, problem error) error {
-	return s.update(local.ID, func(now *State) error {
+	return s.DB.Update(func(tx *bolt.Tx) error {
+		prev, e := read(tx, local.ID)
+		if e != nil {
+			return e
+		}
+		now := &prev
 		if now.Fence != local.Fence || now.Disabled {
 			return errRevoked
 		}
 		local.Pending = now.Pending
+		local.AdvisoryQueued = now.AdvisoryQueued
 		local.Drafts = now.Drafts
 		local.Suppressions = now.Suppressions
 		local.Running = false
@@ -456,17 +498,30 @@ func (s *Service) finish(local State, problem error) error {
 				local.LastCompletedDeep = t
 			}
 		}
+		completed := problem == nil && (local.Status == "complete" || local.Status == "needs-review")
+		if !completed {
+			local.requeueAdvisory()
+		}
 		local.Current = nil
 		if local.NextReview.IsZero() && local.Config.Reviews.Deep.Enabled {
 			local.NextReview = local.Config.Reviews.Deep.Next(t)
 		}
-		*now = local
-		return nil
+		if g, ok := s.Grants[local.ID]; ok && g.MirrorFor == 0 {
+			entry := auditSummary(local, t)
+			if completed {
+				entry.observeReview(prev, local)
+			}
+			if err := appendAudit(tx, local, entry); err != nil {
+				return err
+			}
+		}
+		local.AdvisoryActive = time.Time{}
+		return write(tx, local)
 	})
 }
 func (s *Service) live(st *State) bool {
 	cur, err := s.load(st.ID)
-	return err == nil && !cur.Disabled && cur.Fence == st.Fence
+	return !s.C.Paused && err == nil && !cur.Disabled && cur.Fence == st.Fence
 }
 func (s *Service) cancel(id int64) {
 	if v, ok := s.active.Load(id); ok {

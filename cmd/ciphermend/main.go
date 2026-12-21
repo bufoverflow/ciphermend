@@ -25,11 +25,13 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/model"
 	"github.com/bufoverflow/ciphermend/internal/registry"
 	"github.com/bufoverflow/ciphermend/internal/repair"
+	"github.com/bufoverflow/ciphermend/internal/vault"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 	bolt "go.etcd.io/bbolt"
 )
 
 const usage = `ciphermend <command> [flags]
+  verify-backup   check a stopped controller snapshot without modifying it
   doctor     check local configuration and scan coverage without publishing
   scan       inventory a local checkout and plan reviewed repairs
   validate   run planned repairs locally in an isolated Docker worker
@@ -53,6 +55,8 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
+	case "verify-backup":
+		return verifyBackup(fs, args[1:], out)
 	case "doctor":
 		return doctor(ctx, fs, args[1:], out)
 	case "serve":
@@ -324,7 +328,15 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 }
 
 func openDB(path string) (*bolt.DB, error) {
-	return bolt.Open(path, 0600, &bolt.Options{Timeout: 2 * time.Second})
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: 2 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	if err := vault.Configure(db, os.Getenv("CIPHERMEND_STATE_KEY")); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 func reconcile(fs *flag.FlagSet, args []string) error {
 	path := fs.String("db", "controller.db", "existing state database, server stopped")
@@ -346,6 +358,7 @@ func reconcile(fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	defer db.Close()
+	defer vault.Forget(db)
 	return (model.Ledger{DB: db}).Settle(*id, *op, *version, *cost, "")
 }
 func serve(ctx context.Context, fs *flag.FlagSet, args []string) error {
@@ -386,6 +399,7 @@ func serve(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	defer db.Close()
+	defer vault.Forget(db)
 	s := controller.Service{C: c, DB: db, Secret: []byte(os.Getenv("CIPHERMEND_WEBHOOK_SECRET"))}
 	if err := s.Init(client); err != nil {
 		return err

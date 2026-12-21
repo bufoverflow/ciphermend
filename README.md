@@ -4,7 +4,7 @@ Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance.
 
 Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
 
-**Status** · Pilot implementation for GitHub.com. Go, [JavaScript](docs/javascript.md) and [TypeScript including TSX](docs/typescript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
+**Status** · [Ciphermend v2 pilot for GitHub.com](docs/v2-status.md). Go, [JavaScript](docs/javascript.md) and [TypeScript including TSX](docs/typescript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
 
 [Native inventory](docs/native-inventory.md) · [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Signed registry](docs/registry.md) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
@@ -151,6 +151,8 @@ Add `"portfolios": [{"installation_id": 67890, "api_token_env": "COMPANY_INVENTO
 
 The view refreshes from a consistent snapshot of the latest scans. It groups algorithms by purpose, counts sites and repositories, lists affected repository IDs and exposes unresolved observations, scan times and coverage. Totals exclude stale, unscanned and disabled rows. Inspect those statuses before interpreting a zero. Follow up with the per-repository inventory to see locations and dependencies. Static evidence cannot prove deployment coverage. The Node adapter also recognizes [asymmetric key types](https://nodejs.org/api/crypto.html) including ML-KEM, ML-DSA and SLH-DSA.
 
+The [installation operations guide](docs/github.md#operate-an-installation) explains current backlog, review timing, possible duplicate PRs, validation outcomes, monthly model spending and reserved charges. Private investigations and private destinations are excluded from action counts.
+
 ### Prepare a release
 
 Each PR carries a rollout sequence, compatibility checks and recovery guidance. The CLI includes a structured `release_plan` for each candidate. The controller's read-only release queue binds proposals to the reviewed base, PR head, worker job digest and SHA-256 of the proposed file map. A prepared plan still requires the repository's normal review and merge process. After merge, rebuild from the actual release commit and verify the resulting artifact independently.
@@ -164,6 +166,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 | Request | Result |
 | --- | --- |
 | `GET /v1/repositories/{id}/status` | Latest snapshot, review and delivery state, validation evidence and next review |
+| `GET /v1/repositories/{id}/audit` | Redacted public outcome counts for the latest 256 reviews within 90 days |
 | `GET /v1/repositories/{id}/inventory` | Usage inventory, dependencies, findings and coverage gaps. Add `?format=cbom` for CycloneDX. |
 | `GET /v1/repositories/{id}/release-plan` | Ordered preparation steps, evidence bindings, holds, overlapping file dependencies and recovery guidance |
 | `GET /v1/repositories/{id}/findings` | Current repository findings |
@@ -174,7 +177,7 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 
 ### Operating limits
 
-This release uses a single writer and a local bbolt database. Protect the volume and backups. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Plan for delivery and operation records to grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. The implementation has no multi-node failover or automatic history pruning.
+This release uses a single writer and a local bbolt database. Configure [state encryption and backup checks](docs/state-encryption.md) before the first deployment. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Delivery and operation records grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. Set `"paused": true` in controller settings and restart to [pause automation](docs/github.md#pause-and-recover).
 
 The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes and supports [opt-in draft release PRs](docs/github.md#opt-in-post-merge-preparation) for compatible libraries. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
 

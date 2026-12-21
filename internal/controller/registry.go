@@ -7,6 +7,7 @@ import (
 
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/registry"
+	"github.com/bufoverflow/ciphermend/internal/vault"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -29,7 +30,8 @@ func (s *Service) trustedRegistry(now time.Time) (*registry.Registry, error) {
 		b := tx.Bucket(registryBucket)
 		if b != nil {
 			var last inventory.RegistryRef
-			if json.Unmarshal(b.Get(currentRelease), &last) != nil || last.Generation == 0 || reg == nil || reg.Generation < last.Generation || reg.Generation == last.Generation && reg.Digest != last.Digest {
+			data, e := vault.Open(tx, registryBucket, currentRelease, b.Get(currentRelease))
+			if e != nil || json.Unmarshal(data, &last) != nil || last.Generation == 0 || reg == nil || reg.Generation < last.Generation || reg.Generation == last.Generation && reg.Digest != last.Digest {
 				return errors.New("registry rollback, removal or generation conflict")
 			}
 			if reg.Generation == last.Generation {
@@ -47,6 +49,10 @@ func (s *Service) trustedRegistry(now time.Time) (*registry.Registry, error) {
 			}
 		}
 		data, e := json.Marshal(registryRef(reg))
+		if e != nil {
+			return e
+		}
+		data, e = vault.Seal(tx, registryBucket, currentRelease, data)
 		if e != nil {
 			return e
 		}

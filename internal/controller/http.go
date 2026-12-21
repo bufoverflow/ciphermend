@@ -17,6 +17,7 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
 	"github.com/bufoverflow/ciphermend/internal/repair"
+	"github.com/bufoverflow/ciphermend/internal/vault"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -111,6 +112,13 @@ func (s *Service) repoAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, st.Report)
+	case "audit":
+		rows, e := s.audit(id)
+		if e != nil {
+			fail(w, 403, "audit_unavailable")
+			return
+		}
+		respond(w, 200, rows)
 	case "release-plan":
 		respond(w, 200, releases(st, time.Now().UTC()))
 	case "findings":
@@ -228,7 +236,15 @@ func (s *Service) event(delivery, digest string, f func(*bolt.Tx) error) error {
 		if e != nil {
 			return e
 		}
-		if prev := b.Get([]byte(delivery)); prev != nil {
+		key := []byte(repair.Hash([]byte(delivery)))
+		if b.Get([]byte(delivery)) != nil {
+			key = []byte(delivery)
+		}
+		if stored := b.Get(key); stored != nil {
+			prev, e := vault.Open(tx, events, key, stored)
+			if e != nil {
+				return e
+			}
 			if string(prev) != digest {
 				return conflict
 			}
@@ -237,7 +253,11 @@ func (s *Service) event(delivery, digest string, f func(*bolt.Tx) error) error {
 		if e = f(tx); e != nil {
 			return e
 		}
-		return b.Put([]byte(delivery), []byte(digest))
+		data, e := vault.Seal(tx, events, key, []byte(digest))
+		if e != nil {
+			return e
+		}
+		return b.Put(key, data)
 	})
 }
 func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +275,10 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 	var payload eventBody
 	if key == "" || len(key) > 128 || kind == "" || json.Unmarshal(raw, &payload) != nil {
 		fail(w, 400, "invalid_event")
+		return
+	}
+	if kind == "issue_comment" && s.C.Paused {
+		respond(w, 202, map[string]bool{"accepted": false})
 		return
 	}
 	if kind == "issue_comment" {
@@ -331,11 +355,20 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if reason == "disable" {
+				if e := clearAudit(tx, id); e != nil {
+					return e
+				}
+				if e := model.PurgeResponses(tx, id); e != nil {
+					return e
+				}
 				st = State{ID: id, Installation: g.Installation, Name: g.Name, Disabled: true, Fence: st.Fence + 1, Status: "inactive", Config: config.Defaults(), Records: map[string]Record{}}
 				cancel = append(cancel, id)
 			} else {
 				if reason == "enable" {
 					st.Disabled = false
+				}
+				if kind == "security_advisory" && !st.Disabled && st.AdvisoryQueued.IsZero() {
+					st.AdvisoryQueued = time.Now().UTC()
 				}
 				st.enqueue(reason)
 			}

@@ -171,7 +171,7 @@ Keep merge queue checks in CI that tests the actual group SHA. The App never mer
 | GitHub source | Up to 20,000 Git tree entries, 16 MiB per file, 64 MiB compressed and 256 MiB expanded. Links, submodules or archive content that differs from Git stop the review. |
 | Repository configuration | One YAML document up to 64 KiB. |
 | Validation | Linux amd64, one root Go module with cgo off or one [JavaScript](javascript.md) or [TypeScript](typescript.md) project. Up to 20,000 files, 8 MiB each and 64 MiB total. See [worker limits](../internal/worker/README.md) for excluded layouts. |
-| Publication | Up to 20 UTF-8 file additions or replacements and 4 MiB total. The publisher rejects deletions and changes under `.github`. |
+| Publication | Up to 20 UTF-8 file additions or replacements and 4 MiB total. Repair PRs also have an 800-line limit based on the changed span of each file. The publisher rejects deletions and changes under `.github`. |
 
 ### Independent verification for core repairs
 
@@ -229,3 +229,36 @@ An urgent, ready core repair must have unexpired independent approval. When the 
 The supported convention is one `major.minor.patch` line (optional `v`) in root `VERSION` and a root `CHANGELOG.md` beginning with `# Changelog`. Current plain version headings and one-line compatibility and recovery notes are required when present. Only opt in for patch-compatible repairs. The controller prepares a separate draft PR incrementing the patch version, prepends the migration and rollback note and requests a draft advisory. It never tags or publishes. Review the proposed patch increment, affected version range, fixed version and severity before publication. Other release conventions require manual preparation.
 
 Read `prepared_releases` on the authenticated repository status for the merge SHA, repair and release PRs, advisory identifier and hold reason. Check the target if an advisory remains pending after an uncertain write. Retrying uses the same release identity. A later default-branch change requires manual reconciliation.
+
+## Operate an installation
+
+### Start with one owner
+
+1. Choose a synthetic repository, copy the [owner configuration](examples/ciphermend-updates.yml), check the directories and run `ciphermend doctor -root .`. For inventory alone, follow the [standalone workflow](native-inventory.md). For repair automation, follow steps 1–4 above with the offline profile and publication disabled.
+2. Before starting a fresh controller, configure [encrypted storage and recovery](state-encryption.md). Give each repository its own random API token. Keep the provider key, App key, state key and webhook secret separate.
+3. For an installation reader, add `"portfolios": [{"installation_id": 67890, "api_token_env": "COMPANY_INVENTORY_KEY"}]` to the settings. Supply a new random secret of at least 24 bytes in that environment variable. Require TLS on every route. This credential can read only `GET /v1/installations/67890/inventory`.
+4. Verify a scheduled scan, a default branch change and a repeat review. Compare the reported commit to GitHub, inspect exclusions and confirm a different installation's token gets HTTP 403. Inspect the repository budget with its own token. An offline run should consume no model budget.
+5. Complete the CI audit before enabling a single ordinary repair. Confirm a second review updates the same PR, the baseline regression fails, the candidate passes and a fresh worker check binds to the PR head. Test revocation, recovery and a paused restart. Introduce paid requests, core evidence, private handling and release preparation separately. Keep operator approvals and redacted observations for each pilot.
+
+### Interpret the reports
+
+The installation response includes scan status, age, adoption health, backlog, known open actions, fixed categories of holds and gate outcomes. The ready ratio uses current backlog as the denominator. Stale scans have no current action counts. Private destinations, unpublished investigations and mirror work never contribute to public action counts. A zero cannot establish that private work is complete.
+
+The UTC month covers model spending and reservations for enabled, enrolled, non-mirror repositories, including stale scans. Values are integer nanodollars. Disabled repositories disappear from spend totals. This view cannot replace provider invoices.
+
+Use the repository token for `GET /v1/repositories/{id}/audit`. The log contains up to 256 review summaries from the last 90 days. Older rows are hidden on reads and pruned on the next write. Counts are snapshots, so adding ready counts across rows overcounts long-lived PRs. Only aggregate timing and replay data from that same window contribute to the following installation metrics.
+
+| Metric | Interpretation |
+| --- | --- |
+| `mean_public_advisory_review_seconds` | Time from receipt of the oldest coalesced GitHub security advisory webhook to a completed review, including queue and retry delays. Concurrent arrivals go to the next review. This excludes private notices and time before webhook delivery. |
+| `possible_duplicate_rate` | Fraction of repeated public bot deliveries where an open PR number changed for the same repair key, source revision, policy and repair basis. Inspect GitHub before concluding a duplicate exists. Closed, private, recreated and externally managed work is excluded. |
+
+Both rates are null without observations. Check `public_advisory_samples` and `public_pr_replays` first. The audit contains no paths, PR identifiers, operator text or raw model responses.
+
+### Pause and recover
+
+Set top-level `"paused": true` in the operator settings and restart the controller. The scheduler stays stopped, commands in new comments are ignored and old jobs lose authorization. Reads and event ingestion remain available, including uninstall and revocation. Review requests may queue. Separately disable standalone workflows or revoke the App installation for emergency containment. A pause cannot undo a completed external write.
+
+Stop the service before taking or restoring a snapshot. Follow the [backup checks](state-encryption.md), restart paused, compare the latest commit, approval state, spending and pending charges with independent records, then resume by clearing the flag and restarting. Confirm the new review finishes before accepting evidence.
+
+On a signed removal the controller disables access, clears repository state and audit rows, and purges stored model answers. It keeps minimal identity and deduplication records, including accounting and unresolved reservations so a reinstall cannot spend twice. An in-flight response can settle a charge without restoring its content. A repository with a retained ledger cannot be assigned to a different installation in the same database. Reconcile the old owner's charges separately and isolate the new owner's deployment. Deleting a local settings entry alone does not send a removal event. Apply your own storage retention policy to free pages and previous backups.
