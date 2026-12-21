@@ -16,6 +16,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Options struct {
@@ -31,7 +32,13 @@ type Options struct {
 	PreviousIDs []string
 }
 
+type RegistryRef struct {
+	Generation uint64    `json:"generation"`
+	Digest     string    `json:"digest"`
+	Expires    time.Time `json:"expires"`
+}
 type Report struct {
+	Registry          *RegistryRef   `json:"registry,omitempty"`
 	Uses              []Use          `json:"uses"`
 	Dependencies      []Dependency   `json:"dependencies"`
 	Findings          []Finding      `json:"findings"`

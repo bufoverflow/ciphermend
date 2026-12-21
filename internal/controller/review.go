@@ -92,7 +92,13 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		st.NextReview = c.Reviews.Deep.Next(now)
 	}
 	st.Config = c
-	policy := repair.Digest([]any{"core-gates-v1", g.CoreVerifier, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	st.Status = "inventory_failed"
+	reg, err := s.trustedRegistry(now)
+	if err != nil {
+		return err
+	}
+	ref := registryRef(reg)
+	policy := repair.Digest([]any{"core-gates-v1", ref, s.C.RegistryKey, g.CoreVerifier, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
@@ -108,6 +114,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	if err != nil {
 		return err
 	}
+	report.Registry = ref
 	candidates, err := repair.Plan(root, c, &report, g.recipes)
 	if err != nil {
 		return err
@@ -286,6 +293,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if !s.live(st) {
 			return errRevoked
 		}
+		if !s.registryCurrent(st.Report.Registry) {
+			return errors.New("registry changed during review")
+		}
 		head, err := repo.Head(ctx)
 		if err != nil {
 			return err
@@ -294,6 +304,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			return forge.ErrStale
 		}
 		body := fmt.Sprintf("**Scope** %s · **Mechanism** %s · **Evidence** %s\n\n%s\n\nEvidence basis: %s\n\nBaseline: `%s`. Validation profile: `%s`.", f.Scope, f.Mechanism, rec.Evidence, f.Description, f.Evidence, st.SHA, job.Profile())
+		if ref := st.Report.Registry; ref != nil {
+			body += fmt.Sprintf("\n\nRegistry generation %d, digest `%s`.", ref.Generation, ref.Digest)
+		}
 		if job.Runtime != "" {
 			label := map[string]string{"browser": "Chromium", "node": "Node.js", "both": "Node.js and Chromium"}[job.Runtime]
 			if job.TypeScript {

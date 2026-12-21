@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
+	"github.com/bufoverflow/ciphermend/internal/registry"
 	"github.com/bufoverflow/ciphermend/internal/repair"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 	bolt "go.etcd.io/bbolt"
@@ -99,6 +101,9 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 	policy := fs.String("config", "", "path to repository YAML (defaults to all files)")
 	goals := fs.String("goals", "", "approved patch goals outside the checkout")
 	recipes := fs.String("recipes", "", "trusted JSON recipe bundle outside the checkout")
+	registryFile := fs.String("registry", "", "signed algorithm registry outside the checkout")
+	registryKey := fs.String("registry-key", "", "trusted Ed25519 public key in standard base64")
+	registryDigest := fs.String("registry-digest", "", "optional SHA-256 hex pin for the signed registry message")
 	catalog := fs.String("catalog", "", "trusted OSV JSON array")
 	online := fs.Bool("osv", false, "query api.osv.dev for supported Go and npm crypto packages")
 	npmCatalog := fs.String("npm-catalog", "", "trusted JSON array of pinned npm release metadata")
@@ -111,6 +116,31 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 	validate := fs.Name() == "validate"
 	if fs.NArg() != 0 || *online && *catalog != "" || *format != "json" && *format != "impact" && (*format != "cbom" || validate) {
 		return errors.New("invalid arguments, use -help")
+	}
+	// Treat explicitly empty flags as configuration errors. A missing CI
+	// variable must never silently turn off verification or a digest pin.
+	var configured, pinned bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "registry", "registry-key":
+			configured = true
+		case "registry-digest":
+			configured, pinned = true, true
+		}
+	})
+	var reg *registry.Registry
+	if configured {
+		if *registryFile == "" || *registryKey == "" {
+			return errors.New("supply both -registry and -registry-key")
+		}
+		var err error
+		reg, err = registry.Load(*registryFile, *registryKey, time.Now())
+		if err != nil {
+			return err
+		}
+		if pinned && !strings.EqualFold(reg.Digest, *registryDigest) {
+			return errors.New("registry does not match -registry-digest")
+		}
 	}
 	c := config.Defaults()
 	if *policy != "" {
@@ -158,6 +188,12 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 	report, err := inventory.Scan(ctx, *root, opts)
 	if err != nil {
 		return err
+	}
+	if reg != nil {
+		if !time.Now().Before(reg.Expires) {
+			return errors.New("registry expired during scan")
+		}
+		report.Registry = &inventory.RegistryRef{Generation: reg.Generation, Digest: reg.Digest, Expires: reg.Expires}
 	}
 	if *format == "cbom" {
 		data, err := inventory.CBOM(report)
@@ -245,6 +281,13 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 		item.ReleasePlan = p.Release("", releaseFiles, item.Result, item.State == "validated", item.Reason)
 		item.Release = item.ReleasePlan.Markdown()
 		plans = append(plans, item)
+	}
+	if validate && reg != nil {
+		// A long validation job may outlive the registry that authorized planning.
+		current, err := registry.Load(*registryFile, *registryKey, time.Now())
+		if err != nil || current.Digest != reg.Digest {
+			return errors.New("registry changed or expired during validation")
+		}
 	}
 	if *format == "impact" {
 		for i, plan := range plans {

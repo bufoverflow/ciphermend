@@ -29,17 +29,19 @@ import (
 )
 
 type Settings struct {
-	Portfolios []PortfolioGrant         `json:"portfolios,omitempty"`
-	AppID      int64                    `json:"app_id"`
-	BaseURL    string                   `json:"public_url"`
-	Workflow   string                   `json:"workflow_ref"`
-	Image      string                   `json:"image"`
-	JSImage    string                   `json:"js_image"`
-	OSVURL     string                   `json:"osv_url"`
-	Catalog    string                   `json:"catalog_file"`
-	NPMCatalog string                   `json:"npm_catalog_file"`
-	Profiles   map[string]model.Profile `json:"profiles"`
-	Grants     []Grant                  `json:"repositories"`
+	Registry    string                   `json:"registry_file,omitempty"`
+	RegistryKey string                   `json:"registry_public_key,omitempty"`
+	Portfolios  []PortfolioGrant         `json:"portfolios,omitempty"`
+	AppID       int64                    `json:"app_id"`
+	BaseURL     string                   `json:"public_url"`
+	Workflow    string                   `json:"workflow_ref"`
+	Image       string                   `json:"image"`
+	JSImage     string                   `json:"js_image"`
+	OSVURL      string                   `json:"osv_url"`
+	Catalog     string                   `json:"catalog_file"`
+	NPMCatalog  string                   `json:"npm_catalog_file"`
+	Profiles    map[string]model.Profile `json:"profiles"`
+	Grants      []Grant                  `json:"repositories"`
 }
 type Grant struct {
 	CoreVerifier  string `json:"core_verifier_key,omitempty"`
@@ -302,7 +304,29 @@ func (s *Service) Start(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, 4)
+	var nextRegistryCheck time.Time
+	var revision string
+	var checked bool
 	for {
+		if s.C.Registry != "" && time.Now().After(nextRegistryCheck) {
+			now := time.Now().UTC()
+			latest := s.registryRevision(now)
+			if checked && latest != revision {
+				for id := range s.Grants {
+					if err := s.update(id, func(cur *State) error {
+						if !cur.Disabled {
+							cur.enqueue("registry")
+						}
+						return nil
+					}); err != nil {
+						slog.Error("registry scheduling failed", "repository", id)
+					}
+				}
+			}
+			checked = true
+			revision = latest
+			nextRegistryCheck = now.Add(time.Minute)
+		}
 		for id, g := range s.Grants {
 			if ctx.Err() != nil {
 				return

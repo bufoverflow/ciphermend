@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"os"
@@ -11,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bufoverflow/ciphermend/internal/inventory"
 	"github.com/bufoverflow/ciphermend/internal/model"
+	"github.com/bufoverflow/ciphermend/internal/registry"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 )
 
@@ -36,6 +41,80 @@ func TestExampleScan(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRegistryFlags(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(pub)
+	p := registry.Payload{
+		Generation: 1, Expires: time.Now().UTC().Add(time.Hour),
+		Algorithms: []registry.Algorithm{{ID: "SHA-256", Classical: 2, Quantum: 2, Family: "sha2"}},
+	}
+	b, err := json.Marshal(registry.Envelope{Payload: p, Signature: ed25519.Sign(priv, p.SigningBytes())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "registry.json")
+	if err := os.WriteFile(file, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Load(file, key, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := []string{"-registry", file, "-registry-key", key}
+	for _, pin := range [][]string{nil, {"-registry-digest", reg.Digest}} {
+		var out bytes.Buffer
+		args := append([]string{"scan", "-root", "../../examples/interop"}, flags...)
+		if err := execute(t.Context(), append(args, pin...), &out); err != nil {
+			t.Fatal(err)
+		}
+		var response struct{ Inventory inventory.Report }
+		if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		ref := response.Inventory.Registry
+		if ref == nil || ref.Generation != p.Generation || !ref.Expires.Equal(p.Expires) || ref.Digest != reg.Digest || strings.Contains(out.String(), key) {
+			t.Fatal("expected only verified registry metadata")
+		}
+	}
+	for name, bad := range map[string][]string{
+		"missing key":       {"-registry", file},
+		"missing registry":  {"-registry-key", key},
+		"empty environment": {"-registry=", "-registry-key="},
+		"only pin":          {"-registry-digest", reg.Digest},
+		"empty pin":         append(flags, "-registry-digest="),
+		"wrong pin":         append(flags, "-registry-digest", strings.Repeat("0", 64)),
+		"invalid key":       {"-registry", file, "-registry-key", "bad"},
+		"wrong key":         {"-registry", file, "-registry-key", base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, cmd := range []string{"scan", "validate"} {
+				var out bytes.Buffer
+				args := append([]string{cmd, "-root", "../../examples/interop"}, bad...)
+				if err := execute(t.Context(), args, &out); err == nil || out.Len() != 0 {
+					t.Fatalf("%s failed to stop before producing a report", cmd)
+				}
+			}
+		})
+	}
+	t.Run("revoked during validation", func(t *testing.T) {
+		var out bytes.Buffer
+		args := append([]string{"-root", "../../examples/interop", "-recipes", "../../docs/examples/interop.json"}, flags...)
+		revoke := func(_ context.Context, _ string, _ worker.Job) (worker.Result, error) {
+			if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return worker.Result{}, nil
+		}
+		err := local(t.Context(), flag.NewFlagSet("validate", flag.ContinueOnError), args, &out, revoke)
+		if err == nil || !strings.Contains(err.Error(), "registry changed") || out.Len() != 0 {
+			t.Fatalf("expected a registry rejection before reporting results, got %v", err)
+		}
+	})
 }
 
 func TestLocalValidationAuthority(t *testing.T) {

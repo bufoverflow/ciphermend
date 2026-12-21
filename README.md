@@ -6,7 +6,7 @@ Each pull request identifies **integration** work, such as a dependency update o
 
 **Status** · Pilot implementation for GitHub.com. Go, [JavaScript](docs/javascript.md) and [TypeScript including TSX](docs/typescript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
 
-[Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
+[Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Signed registry](docs/registry.md) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
 ## Enable Ciphermend for a company
 

@@ -78,6 +78,8 @@ func (st *State) freshness(now time.Time) string {
 		return "disabled"
 	case st.SHA == "":
 		return "unscanned"
+	case st.Report.Registry != nil && !now.Before(st.Report.Registry.Expires):
+		return "stale"
 	case st.InventoryAt.IsZero(), st.InventoryAt.After(now), st.Running, len(st.Pending) > 0, !st.NextReview.IsZero() && !st.NextReview.After(now):
 		return "stale"
 	}
