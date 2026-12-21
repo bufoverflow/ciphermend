@@ -31,13 +31,17 @@ Production CPU, peak memory and latency require paired workload benchmarks, incl
 
 Signature migration from ES256 to SLH-DSA-SHA2-128s. The rollout format requires both signatures.
 
+Measured DER public key storage (SPKI) is 91 B for ES256, 50 B for SLH-DSA-SHA2-128s, and 141 B for the pair. This is per key set, separate from signature storage.
+
+At one million artifacts, raw signatures occupy 0.064 GB before migration, 7.856 GB for the target and 7.920 GB during dual issuance. These decimal estimates exclude indexes, encoding and replicas.
+
 Median of three operations on a 1 KiB payload with ephemeral keys in an isolated Node.js worker. Wall time and process CPU in microseconds. Key generation, transport, storage and production latency are excluded.
 
 |Operation|ES256|SLH-DSA-SHA2-128s|Both during rollout|Rollout delta|
 |---|---:|---:|---:|---:|
-|Sign wall|189.92|614128.67|609478.96|+609289.04|
-|Sign CPU|193|613292|609256|+609063|
-|Verify wall|111.08|665.04|703.79|+592.71|
-|Verify CPU|117|714|705|+588|
+|Sign wall|195.71|614942.67|613875.29|+613679.58|
+|Sign CPU|199|614761|613666|+613467|
+|Verify wall|140.58|597.67|678.58|+538.00|
+|Verify CPU|240|646|680|+440|
 
 Resolve the storage and transport limits in the impact diff.

@@ -170,10 +170,12 @@ func (p Candidate) WithProgram(program string) (Candidate, error) {
 		return Candidate{}, invalidGoal
 	}
 	end := strings.ToUpper(g.Algorithm + "|" + g.Encoding)
+	p.copyView = false
 	value := s.param
 	switch program {
 	case "VIEW|" + end:
 	case "VIEW|COPY|" + end:
+		p.copyView = true
 		value = "new Uint8Array(" + value + ")"
 	default:
 		return Candidate{}, errors.New("program outside approved digest contract")

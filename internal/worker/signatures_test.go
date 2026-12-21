@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bufoverflow/ciphermend/internal/migration"
@@ -19,13 +20,16 @@ func signatureFixture() (Job, Result) {
 	r := Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: j.Profile(), Runtime: j.Runtime,
 		Runtimes: []string{"node"}, Toolchain: "node26.15.0", Passed: true, Files: j.Files, Regression: j.Regression,
 		Baseline: []Sample{run, run, run}, Candidate: []Sample{run, run, run}}
-	r.Signature = &SignatureCosts{Target: j.Signature.To, Toolchain: r.Toolchain, BeforeBytes: 64, AfterBytes: 7856,
+	r.Signature = &SignatureCosts{Target: j.Signature.To, Toolchain: r.Toolchain, BeforeBytes: 64, AfterBytes: 7856, BeforePublicDER: 91, AfterPublicDER: 50,
 		BeforeSign: samples(), BeforeVerify: samples(), AfterSign: samples(), AfterVerify: samples(), DualSign: samples(), DualVerify: samples()}
 	return j, r
 }
 
 func TestSignatureMeasurements(t *testing.T) {
 	j, r := signatureFixture()
+	if text := r.Signature.Markdown(); !strings.Contains(text, "141 B") || !strings.Contains(text, "7.920 GB") {
+		t.Fatal("missing key or artifact projection")
+	}
 	if err := CheckResult(j, r); err != nil || r.Signature.Exceeds(j.Signature) {
 		t.Fatalf("expected median exactly at latency limit: %v", err)
 	}
@@ -37,6 +41,8 @@ func TestSignatureMeasurements(t *testing.T) {
 		dual[1].NS--
 	}
 	for name, corrupt := range map[string]func(*SignatureCosts){
+		"missing SPKI":     func(m *SignatureCosts) { m.BeforePublicDER = 0 },
+		"wrong SPKI":       func(m *SignatureCosts) { m.AfterPublicDER++ },
 		"suite":            func(m *SignatureCosts) { m.Target = "SLH-DSA-SHAKE-128s" },
 		"runtime":          func(m *SignatureCosts) { m.Toolchain = "node20.1.0" },
 		"legacy length":    func(m *SignatureCosts) { m.BeforeBytes = 65 },

@@ -14,21 +14,22 @@ import (
 )
 
 type Job struct {
-	Signature  *migration.Signature `json:"signature,omitempty"`
-	ID         string               `json:"job_id"`
-	RepoID     int64                `json:"repository_id"`
-	SourceSHA  string               `json:"source_sha"`
-	Digest     string               `json:"digest"`
-	Image      string               `json:"image"`
-	Files      map[string][]byte    `json:"files"`
-	Module     string               `json:"module,omitempty"`
-	From       string               `json:"from,omitempty"`
-	Version    string               `json:"version,omitempty"`
-	Runtime    string               `json:"runtime,omitempty"`
-	TypeScript bool                 `json:"typescript,omitempty"`
-	TestPath   string               `json:"test_path,omitempty"`
-	Regression string               `json:"regression,omitempty"`
-	Limits     Limits               `json:"limits"`
+	DigestBench *DigestBenchmark     `json:"digest_benchmark,omitempty"`
+	Signature   *migration.Signature `json:"signature,omitempty"`
+	ID          string               `json:"job_id"`
+	RepoID      int64                `json:"repository_id"`
+	SourceSHA   string               `json:"source_sha"`
+	Digest      string               `json:"digest"`
+	Image       string               `json:"image"`
+	Files       map[string][]byte    `json:"files"`
+	Module      string               `json:"module,omitempty"`
+	From        string               `json:"from,omitempty"`
+	Version     string               `json:"version,omitempty"`
+	Runtime     string               `json:"runtime,omitempty"`
+	TypeScript  bool                 `json:"typescript,omitempty"`
+	TestPath    string               `json:"test_path,omitempty"`
+	Regression  string               `json:"regression,omitempty"`
+	Limits      Limits               `json:"limits"`
 }
 
 type Limits struct {
@@ -57,22 +58,23 @@ type Sample struct {
 	ArtifactBytes int64 `json:"artifact_bytes"`
 }
 type Result struct {
-	Signature  *SignatureCosts   `json:"signature_costs,omitempty"`
-	JobID      string            `json:"job_id"`
-	Digest     string            `json:"digest"`
-	SourceSHA  string            `json:"source_sha"`
-	Passed     bool              `json:"passed"`
-	Summary    string            `json:"summary"`
-	Files      map[string][]byte `json:"files,omitempty"`
-	Resolved   bool              `json:"resolved"`
-	Profile    string            `json:"profile"`
-	Runtime    string            `json:"runtime,omitempty"`
-	Runtimes   []string          `json:"runtimes,omitempty"`
-	Toolchain  string            `json:"toolchain,omitempty"`
-	Compiler   string            `json:"compiler,omitempty"`
-	Regression string            `json:"regression,omitempty"`
-	Baseline   []Sample          `json:"baseline,omitempty"`
-	Candidate  []Sample          `json:"candidate,omitempty"`
+	DigestCosts *DigestCosts      `json:"digest_costs,omitempty"`
+	Signature   *SignatureCosts   `json:"signature_costs,omitempty"`
+	JobID       string            `json:"job_id"`
+	Digest      string            `json:"digest"`
+	SourceSHA   string            `json:"source_sha"`
+	Passed      bool              `json:"passed"`
+	Summary     string            `json:"summary"`
+	Files       map[string][]byte `json:"files,omitempty"`
+	Resolved    bool              `json:"resolved"`
+	Profile     string            `json:"profile"`
+	Runtime     string            `json:"runtime,omitempty"`
+	Runtimes    []string          `json:"runtimes,omitempty"`
+	Toolchain   string            `json:"toolchain,omitempty"`
+	Compiler    string            `json:"compiler,omitempty"`
+	Regression  string            `json:"regression,omitempty"`
+	Baseline    []Sample          `json:"baseline,omitempty"`
+	Candidate   []Sample          `json:"candidate,omitempty"`
 }
 
 var (
@@ -90,6 +92,9 @@ var (
 )
 
 func (j Job) valid() bool {
+	if j.DigestBench != nil && (!j.DigestBench.valid() || j.Runtime != "node" || j.Module != "" || j.Signature != nil || j.Regression != "TestDigestContract") {
+		return false
+	}
 	if j.Signature != nil && (!j.Signature.Valid() || j.Runtime != "node" || j.Module != "" || j.Regression != migration.TestName) {
 		return false
 	}
@@ -142,7 +147,7 @@ func CheckResult(j Job, r Result) error {
 			return errContract
 		}
 	}
-	if !r.Signature.matches(j.Signature, r.Toolchain) {
+	if !r.Signature.matches(j.Signature, r.Toolchain) || !r.DigestCosts.matches(j.DigestBench, r.Toolchain) {
 		return errMeasurement
 	}
 	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {

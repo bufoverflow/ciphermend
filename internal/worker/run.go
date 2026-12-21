@@ -53,6 +53,12 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 			return fail(err)
 		}
 	}
+	if j.DigestBench != nil {
+		r.DigestCosts, err = benchmarkDigests(ctx, j, run)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	r.Passed = true
 	r.Regression = j.Regression
 	if err := CheckResult(j, r); err != nil {

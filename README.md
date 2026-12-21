@@ -24,7 +24,7 @@ image=$(sh docs/examples/build-js.sh)
 bin/ciphermend validate -root examples/generation -config examples/generation/.github/ciphermend.yml -goals docs/examples/goals.json -js-image "$image"
 ```
 
-The offline planner uses the view directly. Set `require_model` to true on a goal for [model-directed synthesis](docs/model.md). Only a typed sequence that matches the authorized digest and encoding can be compiled. The model cannot provide executable text, change file paths, authorize tools or modify the tests. A failed baseline assertion, passing candidate, unchanged ordinary suite and file identity checks are required before the first PR. Review the diff and cache compatibility before merging. Unsupported module shapes require manual review.
+Use `-format impact` on the validation command for measured timing and output widths. [View an example result](docs/examples/digest-impact.md). The [benchmark guide](internal/worker/README.md#measuring-application-operations) explains the workloads and storage projections. The offline planner uses the view directly. Set `require_model` to true on a goal for [model-directed synthesis](docs/model.md). Only a typed sequence that matches the authorized digest and encoding can be compiled. The model cannot provide executable text, change file paths, authorize tools or modify the tests. A failed baseline assertion, passing candidate, unchanged ordinary suite and file identity checks are required before the first PR. Review the diff and cache compatibility before merging. Unsupported module shapes require manual review.
 
 ## Try TypeScript and TSX locally
 

@@ -28,6 +28,8 @@ function measure(fn) {
 const output = {
   target, toolchain: 'node' + process.versions.node,
   before_bytes: base.length, after_bytes: modern.length,
+  before_public_der: publicKey.export({format: 'der', type: 'spki'}).length,
+  after_public_der: slh.publicKey.export({format: 'der', type: 'spki'}).length,
   before_sign: measure(() => ecSign(payload)), before_verify: measure(() => ecVerify(payload, base)),
   after_sign: measure(slhSign), after_verify: measure(() => slhVerify(modern)),
   dual_sign: measure(() => [ecSign(v2), slhSign()]),

@@ -47,6 +47,7 @@ type Recipe struct {
 	Private       bool                 `json:"private,omitempty"`
 }
 type Candidate struct {
+	copyView                            bool
 	Goal                                *Goal
 	site                                *digestSite
 	Signature                           *migration.Signature
@@ -287,6 +288,9 @@ func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Jo
 	j := worker.Job{ID: ID(), RepoID: repo, SourceSHA: sha, Image: image, Files: p.Files, Regression: p.Regression, Module: p.Finding.Package, From: p.Finding.Current, Version: p.Finding.Fixed, Limits: worker.Limits{LatencyPct: l.Latency, MemoryPct: l.Memory, ArtifactBytes: l.Artifact}}
 	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
 	j.Signature = p.Signature
+	if g := p.Goal; g != nil {
+		j.DigestBench = &worker.DigestBenchmark{Algorithm: g.Algorithm, Encoding: g.Encoding, Copy: p.copyView}
+	}
 	j.Digest = Digest([]any{j, c, p.Finding, p.Related, j.Profile()})
 	return j
 }
@@ -294,6 +298,9 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
+	if (p.Goal == nil) != (job.DigestBench == nil) || p.Goal != nil && (job.DigestBench.Algorithm != p.Goal.Algorithm || job.DigestBench.Encoding != p.Goal.Encoding || job.DigestBench.Copy != p.copyView) {
+		return false
+	}
 	if (p.Signature == nil) != (job.Signature == nil) || p.Signature != nil && *p.Signature != *job.Signature {
 		return false
 	}
@@ -307,6 +314,9 @@ func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
 // ImpactMarkdown is shared by the pull request and local preview.
 func (p Candidate) ImpactMarkdown(result *worker.Result) string {
 	body := p.Impact.Markdown()
+	if p.Goal != nil && result != nil && result.Passed && result.DigestCosts != nil {
+		body += "\n" + result.DigestCosts.Markdown()
+	}
 	if s := p.Signature; s != nil {
 		body += fmt.Sprintf("\nSignature migration from %s to %s. The rollout format requires both signatures.\n", s.From, s.To)
 		if s.MaxDualSignUS > 0 {

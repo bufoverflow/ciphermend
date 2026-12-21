@@ -53,6 +53,7 @@ func TestGatedDigestGeneration(t *testing.T) {
 		name, stop, decision, status string
 	}{
 		{"validated", "end_turn", program, "program_accepted"},
+		{"missing measurements", "end_turn", program, "program_accepted"},
 		{"missing regression", "end_turn", program, "program_accepted"},
 		{"changed files", "end_turn", program, "program_accepted"},
 		{"refused", "refusal", program, "refused"},
@@ -90,7 +91,17 @@ func TestGatedDigestGeneration(t *testing.T) {
 				}
 				validated = repair.Digest(j.Files)
 				res, err := run(ctx, root, j)
+				v := worker.OperationCost{NS: 100000, CPU: 100}
+				samples := []worker.OperationCost{v, v, v}
+				res.DigestCosts = &worker.DigestCosts{DigestBenchmark: *j.DigestBench, Toolchain: res.Toolchain, BeforeBytes: 64, AfterBytes: 64,
+					Cases: []worker.DigestCase{
+						{ViewBytes: 1024, BackingBytes: 2048, Batch: 1024, Before: samples, After: samples},
+						{ViewBytes: 1048576, BackingBytes: 2097152, Batch: 8, Before: samples, After: samples},
+					}}
+
 				switch tc.name {
+				case "missing measurements":
+					res.DigestCosts = nil
 				case "missing regression":
 					res.Regression = ""
 				case "changed files":
@@ -119,7 +130,7 @@ func TestGatedDigestGeneration(t *testing.T) {
 				t.Fatalf("expected a single post-validation publication: %v, %s", err, st.Status)
 			}
 			p := remote.published[0]
-			if !p.Ready || repair.Digest(p.Files) != validated || st.Records[p.Key].Evidence != "fix-validated" || !strings.Contains(p.Body, "Compute & Storage Impact Diff") {
+			if !p.Ready || repair.Digest(p.Files) != validated || st.Records[p.Key].Evidence != "fix-validated" || !strings.Contains(p.Body, "Compute & Storage Impact Diff") || !strings.Contains(p.Body, "1 MiB") || !strings.Contains(p.Body, "64 B before and 64 B after") {
 				t.Fatal("published change did not match the validated program or its evidence")
 			}
 		})

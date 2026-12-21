@@ -20,16 +20,18 @@ type OperationCost struct {
 }
 
 type SignatureCosts struct {
-	Target       string          `json:"target"`
-	Toolchain    string          `json:"toolchain"`
-	BeforeBytes  int64           `json:"before_bytes"`
-	AfterBytes   int64           `json:"after_bytes"`
-	BeforeSign   []OperationCost `json:"before_sign"`
-	BeforeVerify []OperationCost `json:"before_verify"`
-	AfterSign    []OperationCost `json:"after_sign"`
-	AfterVerify  []OperationCost `json:"after_verify"`
-	DualSign     []OperationCost `json:"dual_sign"`
-	DualVerify   []OperationCost `json:"dual_verify"`
+	BeforePublicDER int64           `json:"before_public_der"`
+	AfterPublicDER  int64           `json:"after_public_der"`
+	Target          string          `json:"target"`
+	Toolchain       string          `json:"toolchain"`
+	BeforeBytes     int64           `json:"before_bytes"`
+	AfterBytes      int64           `json:"after_bytes"`
+	BeforeSign      []OperationCost `json:"before_sign"`
+	BeforeVerify    []OperationCost `json:"before_verify"`
+	AfterSign       []OperationCost `json:"after_sign"`
+	AfterVerify     []OperationCost `json:"after_verify"`
+	DualSign        []OperationCost `json:"dual_sign"`
+	DualVerify      []OperationCost `json:"dual_verify"`
 }
 
 func benchmarkSignatures(ctx context.Context, j Job, run executor) (*SignatureCosts, error) {
@@ -47,6 +49,12 @@ func (m *SignatureCosts) matches(s *migration.Signature, toolchain string) bool 
 		return m == nil && s == nil
 	}
 	if !s.Valid() || m.Toolchain != toolchain || m.Target != s.To || m.BeforeBytes != 64 || m.AfterBytes != s.RawBytes() {
+		return false
+	}
+	// SPKI bytes from the pinned Node worker. A different representation
+	// needs independent validation before its storage estimate can be used.
+	width := map[string]int64{"128": 50, "192": 66, "256": 82}
+	if m.BeforePublicDER != 91 || m.AfterPublicDER != width[s.To[len(s.To)-4:len(s.To)-1]] {
 		return false
 	}
 	for _, samples := range [][]OperationCost{m.BeforeSign, m.BeforeVerify, m.AfterSign, m.AfterVerify, m.DualSign, m.DualVerify} {
@@ -89,6 +97,8 @@ func (m *SignatureCosts) Markdown() string {
 		return "Signature operation timings are unavailable.\n"
 	}
 	var b strings.Builder
+	fmt.Fprintf(&b, "Measured DER public key storage (SPKI) is %d B for ES256, %d B for %s, and %d B for the pair. This is per key set, separate from signature storage.\n\n", m.BeforePublicDER, m.AfterPublicDER, m.Target, m.BeforePublicDER+m.AfterPublicDER)
+	fmt.Fprintf(&b, "At one million artifacts, raw signatures occupy %.3f GB before migration, %.3f GB for the target and %.3f GB during dual issuance. These decimal estimates exclude indexes, encoding and replicas.\n\n", float64(m.BeforeBytes)/1000, float64(m.AfterBytes)/1000, float64(m.BeforeBytes+m.AfterBytes)/1000)
 	b.WriteString("Median of three operations on a 1 KiB payload with ephemeral keys in an isolated Node.js worker. Wall time and process CPU in microseconds. Key generation, transport, storage and production latency are excluded.\n\n")
 	b.WriteString("|Operation|ES256|" + m.Target + "|Both during rollout|Rollout delta|\n|---|---:|---:|---:|---:|\n")
 	for _, op := range []struct {

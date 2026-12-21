@@ -180,3 +180,21 @@ Three samples each cover signing and verification for ES256, SLH-DSA and
 the pair. The controller requires the expected toolchain, counts, widths and
 positive timing values. Optional microsecond ceilings apply to the median of
 the paired operations. A failing ceiling keeps the PR in draft.
+
+## Measuring application operations
+
+For generated digest repairs, the supervisor measures the original backing
+buffer operation and the proposed typed view operation in an empty container.
+The Node harness hashes 1 KiB and 1 MiB views into buffers twice their length
+and checks the selected output encoding. The uncorrected operation processes
+different bytes. Compare workload impact separately from hash throughput.
+Timing evidence must match the algorithm, encoding, copy policy, runtime and
+sample counts in the approved job.
+
+For signature migrations, the worker returns lengths of the two ephemeral
+public keys in DER SubjectPublicKeyInfo format. It never exports a private
+key. The controller checks the lengths against the pinned P-256 and SLH-DSA
+profiles and projects raw signature storage at one million artifacts. Count
+keys per issuer and signatures per artifact. Actual disk cost depends on
+indexes, replication, compression and retention. Measure production workloads
+separately before deciding on a rollout.

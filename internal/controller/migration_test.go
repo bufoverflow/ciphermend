@@ -72,7 +72,7 @@ func signatureReview(t *testing.T) (*Service, *signatureRemote, Grant, State) {
 		v := worker.OperationCost{NS: 2000, CPU: 2}
 		samples := []worker.OperationCost{v, v, v}
 		result.Signature = &worker.SignatureCosts{
-			Target: j.Signature.To, Toolchain: result.Toolchain, BeforeBytes: 64, AfterBytes: 7856,
+			Target: j.Signature.To, Toolchain: result.Toolchain, BeforeBytes: 64, AfterBytes: 7856, BeforePublicDER: 91, AfterPublicDER: 50,
 			BeforeSign: samples, BeforeVerify: samples, AfterSign: samples, AfterVerify: samples,
 			DualSign: samples, DualVerify: samples,
 		}
@@ -101,7 +101,7 @@ func verifySignatureDraft(t *testing.T, s *Service, r *signatureRemote, g Grant,
 			}
 		}
 	}
-	for _, marker := range []string{"Rollout blocked", "Sign wall", "Verify CPU"} {
+	for _, marker := range []string{"Rollout blocked", "Sign wall", "Verify CPU", "141 B", "7.920 GB"} {
 		if !strings.Contains(p.Body, marker) {
 			t.Errorf("missing %q after validation", marker)
 		}
