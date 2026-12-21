@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// GitHub requires Contents write for convertPullRequestToDraft, including
+// when a previous validation is withdrawn without pushing a new commit.
+func (r *Repo) authorizePublication(ctx context.Context) (*auth, error) {
+	return r.authorize(ctx, map[string]string{"contents": "write", "pull_requests": "write", "checks": "write"})
+}
+
 // Publish serializes local mutations. Persist the Head only for successful
 // ready-for-review and investigation-draft deliveries. Observing a foreign or
 // human-owned head never grants a lease to replace it.
@@ -18,7 +24,7 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 	lock := &r.client.publish[r.id%int64(len(r.client.publish))]
 	lock.Lock()
 	defer lock.Unlock()
-	a, err := r.authorize(ctx, map[string]string{"contents": "write", "pull_requests": "write", "checks": "write"})
+	a, err := r.authorizePublication(ctx)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -59,12 +65,13 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 		return Delivery{}, ErrStale
 	}
 	replay := old != absent && old != p.ExpectedHead
+	var priorBase string
 	if replay {
-		ok, err := a.recoverable(ctx, old, bot, p)
+		priorBase, err = a.recoveryBase(ctx, old, bot, p, pr)
 		if err != nil {
 			return Delivery{}, err
 		}
-		if !ok {
+		if priorBase == "" {
 			return pr.delivery("human-adopted"), nil
 		}
 	}
@@ -85,8 +92,19 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 			return Delivery{}, err
 		}
 		changed = c.Tree.SHA != tree || len(c.Parents) != 1 || c.Parents[0].SHA != p.BaseSHA
-		if replay && changed {
-			return pr.delivery("human-adopted"), nil
+		if replay {
+			priorTree := tree
+			if priorBase != p.BaseSHA {
+				previous := p
+				previous.BaseSHA = priorBase
+				priorTree, err = a.changeTree(ctx, previous)
+				if err != nil {
+					return Delivery{}, err
+				}
+			}
+			if c.Tree.SHA != priorTree || len(c.Parents) != 1 || c.Parents[0].SHA != priorBase {
+				return pr.delivery("human-adopted"), nil
+			}
 		}
 	}
 	if pr.Number != 0 && !pr.Draft && (changed || !p.Ready) {
@@ -124,6 +142,12 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 			return Delivery{}, errReply
 		}
 	}
+	if changed && old != absent {
+		err = a.waitForUpdatedPull(ctx, pr.Number, bot, branch, old, head, p.BaseSHA)
+		if err != nil {
+			return Delivery{}, err
+		}
+	}
 	pr, err = a.guardedPull(ctx, pr.Number, bot, branch, head)
 	if err != nil {
 		return Delivery{}, err
@@ -153,6 +177,26 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 		return pr.delivery("investigation-draft"), nil
 	}
 	return a.promote(ctx, pr, p.BaseSHA, bot)
+}
+
+// Pull metadata can lag the ref after updateRefs. Stop immediately on a
+// foreign head or ownership change. The caller rechecks both PR and ref.
+func (a *auth) waitForUpdatedPull(ctx context.Context, n int, bot, branch, before, after, base string) error {
+	for attempt := 0; ; attempt++ {
+		pr, err := a.pull(ctx, n)
+		if err != nil {
+			return err
+		}
+		if !pr.owned(a.Repo, bot, branch) || pr.State != "open" || pr.Head.SHA != before && pr.Head.SHA != after {
+			return ErrStale
+		}
+		if pr.Head.SHA == after && pr.Base.SHA == base {
+			return nil
+		}
+		if err := waitForGitHub(ctx, attempt); err != nil {
+			return err
+		}
+	}
 }
 
 func (a *auth) guardedPull(ctx context.Context, n int, bot, branch, head string) (pull, error) {
@@ -258,7 +302,7 @@ func (r *Repo) Invalidate(ctx context.Context, number int, expectedHead string) 
 	lock := &r.client.publish[r.id%int64(len(r.client.publish))]
 	lock.Lock()
 	defer lock.Unlock()
-	a, err := r.authorize(ctx, map[string]string{"pull_requests": "write", "checks": "write"})
+	a, err := r.authorizePublication(ctx)
 	if err != nil {
 		return err
 	}

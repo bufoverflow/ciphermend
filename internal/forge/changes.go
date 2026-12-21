@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 const absent = "0000000000000000000000000000000000000000"
@@ -58,24 +59,67 @@ func (a *auth) changeTree(ctx context.Context, p Proposal) (string, error) {
 	return next.SHA, nil
 }
 
-// Recover an interrupted publication only when GitHub verified the App as
-// committer and the exact base, tree and delivery key still match. An arbitrary
-// author string or a bot-looking branch is never sufficient to grant ownership.
-func (a *auth) recoverable(ctx context.Context, sha, bot string, p Proposal) (bool, error) {
+// Return the verified parent of an interrupted publication. The caller must
+// reconstruct and compare the entire tree against this parent before reuse.
+func (a *auth) recoveryBase(ctx context.Context, sha, bot string, p Proposal, pr pull) (string, error) {
 	var result struct {
 		SHA    string
 		Commit struct {
 			Message      string
 			Verification struct{ Verified bool }
 		}
-		Committer struct{ Login, Type string }
-		Parents   []oid
+		Author, Committer struct{ Login, Type string }
+		Parents           []oid
 	}
 	if err := a.rest(ctx, "GET", "/commits/"+sha, nil, &result); err != nil {
-		return false, err
+		return "", err
 	}
-	return result.SHA == sha && result.Committer.Type == "Bot" && result.Committer.Login == bot && result.Commit.Verification.Verified &&
-		result.Commit.Message == p.message() && len(result.Parents) == 1 && result.Parents[0].SHA == p.BaseSHA, nil
+	if result.SHA != sha || !result.Commit.Verification.Verified || result.Commit.Message != p.message() ||
+		len(result.Parents) != 1 || !commitID.MatchString(result.Parents[0].SHA) {
+		return "", nil
+	}
+	parent := result.Parents[0].SHA
+	if result.Committer.Type == "Bot" && result.Committer.Login == bot && parent == p.BaseSHA {
+		return parent, nil
+	}
+	// For GitHub-signed commits the committer can be web-flow. Neither that
+	// signature nor a matching author alone proves who updated the branch.
+	// Require the App's exact transition from the previously recorded head.
+	if !pr.Draft || pr.Node == "" || p.ExpectedHead == "" || result.Committer.Login != "web-flow" ||
+		result.Author.Type != "Bot" || result.Author.Login != bot {
+		return "", nil
+	}
+	const history = `query($input: ID!) {
+	  node(id: $input) { ... on PullRequest {
+	    timelineItems(last: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+	      nodes { ... on HeadRefForcePushedEvent {
+	        actor { login __typename } beforeCommit { oid } afterCommit { oid }
+	      } }
+	    }
+	  } }
+	}`
+	var data struct {
+		Node struct {
+			TimelineItems struct {
+				Nodes []struct {
+					Actor struct {
+						Login string
+						Type  string `json:"__typename"`
+					}
+					BeforeCommit, AfterCommit struct{ OID string }
+				}
+			}
+		}
+	}
+	if err := a.graphql(ctx, history, pr.Node, &data); err != nil {
+		return "", err
+	}
+	events := data.Node.TimelineItems.Nodes
+	if len(events) != 1 || events[0].Actor.Type != "Bot" || events[0].Actor.Login != strings.TrimSuffix(bot, "[bot]") ||
+		events[0].BeforeCommit.OID != p.ExpectedHead || events[0].AfterCommit.OID != sha {
+		return "", nil
+	}
+	return parent, nil
 }
 
 func (p Proposal) message() string {
@@ -115,12 +159,32 @@ func (a *auth) updateRef(ctx context.Context, branch, before, after string) erro
 	if result.UpdateRefs.ClientMutationID != after {
 		return errReply
 	}
-	actual, err := a.ref(ctx, branch)
-	if err != nil {
-		return err
+	for attempt := 0; ; attempt++ {
+		actual, err := a.ref(ctx, branch)
+		if err != nil && !(before == absent && status(err, 404)) {
+			return err
+		}
+		if actual == after {
+			return nil
+		}
+		if err == nil && actual != before {
+			return ErrStale
+		}
+		if err := waitForGitHub(ctx, attempt); err != nil {
+			return err
+		}
 	}
-	if actual != after {
+}
+
+// Only retry reads of the known previous value after a confirmed ref write.
+func waitForGitHub(ctx context.Context, attempt int) error {
+	if attempt >= 5 {
 		return ErrStale
 	}
-	return nil
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(200 * time.Millisecond << attempt):
+		return nil
+	}
 }

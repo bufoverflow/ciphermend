@@ -151,6 +151,9 @@ func (g *github) handle(w http.ResponseWriter, r *http.Request) {
 			t.Error("missing PR identity")
 		}
 		g.pr.Draft = strings.Contains(q.Query, "convertPullRequestToDraft")
+		if g.pr.Draft && r.Header.Get("Scope") != `{"checks":"write","contents":"write","pull_requests":"write"}` {
+			t.Error("convertPullRequestToDraft requires the scoped publication token")
+		}
 		if !g.pr.Draft {
 			if !strings.Contains(q.Query, "markPullRequestReadyForReview") {
 				t.Fatal("bad readiness mutation")
