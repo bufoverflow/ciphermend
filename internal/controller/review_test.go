@@ -66,7 +66,14 @@ func (r *testRemote) Invalidate(_ context.Context, n int, head string) error {
 func passing(_ context.Context, _ string, j worker.Job) (worker.Result, error) {
 	sample := worker.Sample{LatencyNS: 100000, CPUMicrosec: 22, PeakBytes: 567, ArtifactBytes: 998}
 	times := []worker.Sample{sample, sample, sample}
-	return worker.Result{JobID: j.ID, SourceSHA: j.SourceSHA, Digest: j.Digest, Profile: worker.Profile, Toolchain: "go1.25.14", Files: j.Files, Regression: j.Regression, Passed: true, Baseline: times, Candidate: times, Resolved: j.Module != ""}, nil
+	v := worker.OperationCost{NS: 1000000, CPU: 900}
+	ops := []worker.OperationCost{v, v, v}
+	allocs := []uint64{7000, 7000, 7000}
+	costs := &worker.TagCosts{Toolchain: "go1.25.14", Batch: 1024, BeforeBytes: 64, AfterBytes: 32, Before: ops, After: ops, BeforeAllocs: allocs, AfterAllocs: allocs}
+	if !j.TagBench {
+		costs = nil
+	}
+	return worker.Result{TagCosts: costs, JobID: j.ID, SourceSHA: j.SourceSHA, Digest: j.Digest, Profile: worker.Profile, Toolchain: "go1.25.14", Files: j.Files, Regression: j.Regression, Passed: true, Baseline: times, Candidate: times, Resolved: j.Module != ""}, nil
 }
 func setupReview(t *testing.T) (*Service, *testRemote, State) {
 	t.Helper()

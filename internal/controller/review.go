@@ -271,7 +271,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			rec.Release = &plan
 			rec.Notes = plan.Markdown()
 		}
-		requiresReview = requiresReview || ((p.Signature != nil || p.Goal != nil || rec.Core != nil) && rec.Reason != "")
+		requiresReview = requiresReview || (rec.Reason != "" && rec.State != "suppressed")
 		st.Records[rec.Key] = rec
 	}
 	st.Status = "complete"

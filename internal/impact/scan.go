@@ -109,20 +109,14 @@ var (
 	// Capture candidate fields only. A protobuf field number is a tag, never a
 	// width. Unknown validator expressions stay explicitly unresolved.
 	comments   = regexp.MustCompile(`(?s)/\*.*?(?:\*/|\z)|(?:--|//|#)[^\n]*|'(?:''|[^'])*'`)
-	column     = regexp.MustCompile(`(?i)\b([a-z_]\w*)[\x60\]"]?\s+(?:(?:type|set data type)\s+|(?:bytes|string)\??\s+@db\.)?(varbinary|binary|bytea|blob|bytes|varchar|nvarchar|char|character varying|text)\b(?:\s*\(\s*([0-9]+)\s*\))?`)
+	column     = regexp.MustCompile(`(?i)\b([a-z_]\w*)[\x60\]"]?\s+(?:(?:type|set data type)\s+|(?:bytes|string)\??\s+@db\.)?(varbinary|binary|bytea|blob|bytes|varchar|nvarchar|char|character varying|text|string)\b(?:\s*\(\s*([0-9]+)\s*\))?`)
 	proto      = regexp.MustCompile(`(?i)\b(bytes|string)\s+([a-z_]\w*)\s*=\s*([0-9]+)\b([^;]*);`)
-	protoLimit = regexp.MustCompile(`(?i)\bmax_(?:bytes|len)\s*[:=]\s*([0-9]+)\s*(?:[\]},;]|$)`)
-	apiField   = regexp.MustCompile(`(?i)maxlength|signature|token|\bsig\b`)
+	protoLimit = regexp.MustCompile(`^\s*\[\s*\((?:validate\.rules|buf\.validate\.field)\)\.(bytes|string)\.max_(?:bytes|len)\s*=\s*([0-9]+)\s*\]\s*$`)
+	apiField   = regexp.MustCompile(`(?i)maxlength|signature|token|sig|jwt|jws`)
 	headers    = regexp.MustCompile(`(?i)\b(?:authorization|bearer|jsonwebtoken|jwt|jws)\b`)
 	configKey  = regexp.MustCompile(`(?i)\b(?:large_client_header_buffers|limitrequestfieldsize|client_max_body_size|max[-_.]?(?:http[-_.]?)?(?:(?:request|response)[-_.]?)?(?:header|body|payload|message)[-_.]?(?:size|bytes|length)|max[-_.]?(?:recv|send|receive)[-_.]?(?:msg|message)[-_.]?(?:size|length)|mtu)\b`)
 	literal    = regexp.MustCompile(`(?i)^([0-9]{1,12})\s*(kib|mib|k|m|b|<<\s*10|<<\s*20)?$`)
 )
-
-func field(name string) bool {
-	n := strings.ToLower(name)
-	return n == "sig" || strings.HasSuffix(n, "_sig") || strings.Contains(n, "signature") ||
-		strings.Contains(n, "token") || strings.Contains(n, "jwt") || n == "authorization"
-}
 
 func width(value string) int64 {
 	n, err := strconv.ParseInt(value, 10, 48)
@@ -247,7 +241,8 @@ func (s *ScanResult) declarations(name, ext, text string) {
 			return text[i:j]
 		}
 		if ext != ".proto" {
-			if !field(group(1)) {
+			matched, enc, token := fieldShape(group(1))
+			if !matched {
 				continue
 			}
 			kind := sqlText
@@ -255,10 +250,15 @@ func (s *ScanResult) declarations(name, ext, text string) {
 			case "varbinary", "binary", "bytea", "blob", "bytes":
 				kind = sqlBinary
 			}
-			s.add(name, line, kind, width(group(3)), 0)
+			limit := width(group(3))
+			if strings.EqualFold(group(2), "blob") || strings.EqualFold(group(2), "bytea") || strings.EqualFold(group(2), "text") {
+				limit = 0
+			}
+			s.addField(name, line, kind, limit, 0, enc, token)
 			continue
 		}
-		if !field(group(2)) {
+		matched, enc, token := fieldShape(group(2))
+		if !matched {
 			continue
 		}
 		kind := protoRaw
@@ -269,10 +269,10 @@ func (s *ScanResult) declarations(name, ext, text string) {
 		tag := width(group(3))
 		if tag < 1 || tag >= 1<<29 || tag >= 19000 && tag <= 19999 {
 			tag = 0
-		} else if l := protoLimit.FindAllStringSubmatch(group(4), 2); len(l) == 1 {
-			limit = width(l[0][1])
+		} else if l := protoLimit.FindStringSubmatch(group(4)); l != nil && l[1] == group(1) {
+			limit = width(l[2])
 		}
-		s.add(name, line, kind, limit, tag)
+		s.addField(name, line, kind, limit, tag, enc, token)
 	}
 }
 
@@ -280,43 +280,76 @@ func (s *ScanResult) declarations(name, ext, text string) {
 // following aliases, loading references, or guessing maxLength from neighbors.
 func (s *ScanResult) schema(name string, data []byte) bool {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var visit func(*yaml.Node, int, bool) bool
-	visit = func(n *yaml.Node, depth int, relevant bool) bool {
+	var visit func(*yaml.Node, int, string) bool
+	visit = func(n *yaml.Node, depth int, parent string) bool {
 		if depth > 48 || n.Kind == yaml.AliasNode || n.Anchor != "" || s.Coverage.Truncated {
 			return false
 		}
 		if n.Kind != yaml.MappingNode {
 			for _, child := range n.Content {
-				if !visit(child, depth+1, relevant) {
+				if !visit(child, depth+1, parent) {
 					return false
 				}
 			}
 			return true
 		}
-		encoding := apiText
+		kind := apiText
+		seen := map[string]bool{}
+		enc := ""
 		var maxLen *yaml.Node
 		var typed bool
 		for i := 0; i < len(n.Content); i += 2 {
 			key, value := n.Content[i].Value, n.Content[i+1].Value
+			if seen[key] || n.Content[i].Kind != yaml.ScalarNode {
+				return false
+			}
+			seen[key] = true
 			switch strings.ToLower(key) {
 			case "name":
-				relevant = relevant || field(value)
+				if matched, _, _ := fieldShape(value); matched {
+					parent = value
+				}
 			case "type":
 				typed = value == "string"
 			case "$ref":
 				typed = true
 			case "format", "contentencoding":
-				if value == "byte" || value == "base64" {
-					encoding = apiBase64
+				var hint string
+				switch strings.ToLower(value) {
+				case "byte", "base64":
+					hint = "base64"
+				case "hex", "base16":
+					hint = "hex"
+				case "base64url":
+					hint = "base64url"
+				default:
+					hint = "unknown"
 				}
+				if enc != "" && enc != hint {
+					hint = "unknown"
+				}
+				enc = hint
 			case "maxlength":
 				maxLen = n.Content[i+1]
 			}
 		}
+		relevant, hint, token := fieldShape(parent)
+		if enc == "" {
+			enc = hint
+		} else if hint != "" && hint != enc {
+			enc = "unknown"
+		}
+		if enc == "base64" {
+			kind = apiBase64
+		}
 		if relevant && maxLen != nil {
-			s.add(name, maxLen.Line, encoding, width(maxLen.Value), 0)
+			var limit int64
+			if maxLen.Tag == "!!int" {
+				limit = width(maxLen.Value)
+			}
+			s.addField(name, maxLen.Line, kind, limit, 0, enc, token)
 		} else if relevant && typed {
-			s.add(name, n.Line, encoding, 0, 0)
+			s.addField(name, n.Line, kind, 0, 0, enc, token)
 		}
 		for i := 0; i < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
@@ -328,7 +361,11 @@ func (s *ScanResult) schema(name string, data []byte) bool {
 			} else if headers.MatchString(k.Value) || (k.Value == "scheme" && strings.EqualFold(v.Value, "bearer")) {
 				s.add(name, k.Line, header, 0, 0)
 			}
-			if !visit(v, depth+1, field(k.Value) || relevant && k.Value == "schema") {
+			child := k.Value
+			if relevant && (k.Value == "schema" || k.Value == "items") {
+				child = parent
+			}
+			if !visit(v, depth+1, child) {
 				return false
 			}
 		}
@@ -340,7 +377,7 @@ func (s *ScanResult) schema(name string, data []byte) bool {
 		if err == io.EOF {
 			return true
 		}
-		if err != nil || !visit(&doc, 0, false) {
+		if err != nil || !visit(&doc, 0, "") {
 			return false
 		}
 	}

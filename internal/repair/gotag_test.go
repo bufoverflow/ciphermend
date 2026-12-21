@@ -102,6 +102,14 @@ func TestGeneratedGoTag(t *testing.T) {
 	samples := []worker.Sample{s, s, s}
 	result := worker.Result{JobID: j.ID, Digest: j.Digest, SourceSHA: j.SourceSHA, Profile: j.Profile(), Regression: j.Regression,
 		Files: j.Files, Passed: true, Toolchain: "go1.25.14", Baseline: samples, Candidate: samples}
+	if !j.TagBench || p.Verified(j, result) {
+		t.Fatal("missing operation evidence accepted")
+	}
+	v := worker.OperationCost{NS: 1000000, CPU: 900}
+	ops := []worker.OperationCost{v, v, v}
+	allocs := []uint64{7000, 7000, 7000}
+	costs := &worker.TagCosts{Toolchain: "go1.25.14", Batch: 1024, BeforeBytes: 64, AfterBytes: 32, Before: ops, After: ops, BeforeAllocs: allocs, AfterAllocs: allocs}
+	result.TagCosts = costs
 	if !p.Verified(j, result) {
 		t.Fatal("functional results must satisfy the Go contract")
 	}
@@ -211,5 +219,40 @@ func TestGeneratedGoTagRejectsSymlink(t *testing.T) {
 	g.Path = "link/tag.go"
 	if plans, err := repair.Generate(root, config.Defaults(), &inventory.Report{}, nil, []repair.Goal{g}); err != nil || len(plans) != 0 {
 		t.Fatal("followed a symlink", err)
+	}
+}
+
+func TestGeneratedTagOperationCeiling(t *testing.T) {
+	c := config.Defaults()
+	c.Validation.Limits.OperationCPU = 1
+	c.Validation.Limits.OperationLatency = 1
+	b, err := os.ReadFile("../../docs/examples/rawtag-goal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goals, err := repair.LoadGoals(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := repair.Generate("../../examples/interop", c, &inventory.Report{}, nil, goals)
+	if err != nil || len(items) != 1 {
+		t.Fatal(err)
+	}
+	p := items[0]
+	sample := worker.OperationCost{NS: 1024000, CPU: 1024}
+	samples := []worker.OperationCost{sample, sample, sample}
+	allocs := []uint64{7000, 7000, 7000}
+	costs := &worker.TagCosts{Toolchain: "go1.25.14", Batch: 1024, BeforeBytes: 64, AfterBytes: 32, Before: samples, After: samples, BeforeAllocs: allocs, AfterAllocs: allocs}
+	r := worker.Result{Passed: true, Toolchain: costs.Toolchain, TagCosts: costs}
+	if reason := p.Hold(r); reason != "" {
+		t.Fatal("inclusive limit rejected", reason)
+	}
+	costs.After[0].CPU++
+	costs.After[1].CPU++
+	if reason := p.Hold(r); reason == "" {
+		t.Fatal("over-budget median accepted")
+	}
+	if !strings.Contains(p.ImpactMarkdown(&r), "1 µs") {
+		t.Fatal("limits missing from impact report")
 	}
 }

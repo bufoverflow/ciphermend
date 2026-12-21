@@ -49,6 +49,7 @@ type Recipe struct {
 	Private       bool                 `json:"private,omitempty"`
 }
 type Candidate struct {
+	limits                              config.Limits
 	Policy                              *inventory.Decision
 	copyView                            bool
 	Goal                                *Goal
@@ -295,6 +296,7 @@ func Plan(root string, c config.Config, report *inventory.Report, recipes []Reci
 		}
 		unknown := hints.Assess(0, 0, 0)
 		for i := range out {
+			out[i].limits = c.Validation.Limits
 			out[i].Impact = unknown
 			if s := out[i].Signature; s != nil {
 				out[i].Impact = hints.Assess(64, s.RawBytes(), 64+s.RawBytes())
@@ -332,6 +334,7 @@ func (p Candidate) Job(repo int64, sha, image string, c config.Config) worker.Jo
 	j := worker.Job{ID: ID(), RepoID: repo, SourceSHA: sha, Image: image, Files: p.Files, Regression: p.Regression, Module: p.Finding.Package, From: p.Finding.Current, Version: p.Finding.Fixed, Limits: worker.Limits{LatencyPct: l.Latency, MemoryPct: l.Memory, ArtifactBytes: l.Artifact}}
 	j.Runtime, j.TestPath, j.TypeScript = p.Runtime, p.TestPath, p.TypeScript
 	j.Signature = p.Signature
+	j.TagBench = p.Goal != nil && p.Goal.Kind == "go-raw-tag"
 	if g := p.Goal; g != nil && g.Kind != "go-raw-tag" {
 		j.DigestBench = &worker.DigestBenchmark{Algorithm: g.Algorithm, Encoding: g.Encoding, Copy: p.copyView}
 	}
@@ -342,6 +345,9 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
+	if job.TagBench != (p.Goal != nil && p.Goal.Kind == "go-raw-tag") {
+		return false
+	}
 	digest := p.Goal != nil && p.Goal.Kind != "go-raw-tag"
 	if digest != (job.DigestBench != nil) || digest && (job.DigestBench.Algorithm != p.Goal.Algorithm || job.DigestBench.Encoding != p.Goal.Encoding || job.DigestBench.Copy != p.copyView) {
 		return false
@@ -359,6 +365,15 @@ func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
 // ImpactMarkdown is shared by the pull request and local preview.
 func (p Candidate) ImpactMarkdown(result *worker.Result) string {
 	body := p.Impact.Markdown()
+	if result != nil && result.Passed && result.TagCosts != nil {
+		body += "\n" + result.TagCosts.Markdown()
+	}
+	if p.limits.OperationLatency > 0 {
+		body += fmt.Sprintf("\nCandidate operation latency ceiling %d µs.\n", p.limits.OperationLatency)
+	}
+	if p.limits.OperationCPU > 0 {
+		body += fmt.Sprintf("\nCandidate operation CPU ceiling %d µs.\n", p.limits.OperationCPU)
+	}
 	if p.Goal != nil && result != nil && result.Passed && result.DigestCosts != nil {
 		body += "\n" + result.DigestCosts.Markdown()
 	}
@@ -381,10 +396,13 @@ func (p Candidate) ImpactMarkdown(result *worker.Result) string {
 
 // A passing regression test alone cannot establish rollout compatibility.
 func (p Candidate) Hold(result worker.Result) string {
-	if p.Signature == nil {
-		return ""
-	}
 	var reasons []string
+	if why := result.OperationHold(p.limits.OperationLatency, p.limits.OperationCPU, p.limits.RequireMeasurements); why != "" {
+		reasons = append(reasons, why)
+	}
+	if p.Signature == nil {
+		return strings.Join(reasons, " ")
+	}
 	if p.Impact.Blocked {
 		reasons = append(reasons, "Resolve the storage and transport limits in the impact diff.")
 	}

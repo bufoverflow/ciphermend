@@ -3,7 +3,6 @@
 package impact
 
 import (
-	"encoding/binary"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,11 +18,13 @@ type Coverage struct {
 }
 
 type Constraint struct {
-	Path  string `json:"path"`
-	Line  int    `json:"line"`
-	Kind  string `json:"kind"`
-	Limit int64  `json:"limit,omitempty"` // Zero means no usable positive literal.
-	Field int64  `json:"field,omitempty"` // Protobuf field number, never its capacity.
+	Encoding string `json:"encoding_hint,omitempty"`
+	Token    bool   `json:"token_field,omitempty"`
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	Kind     string `json:"kind"`
+	Limit    int64  `json:"limit,omitempty"` // Zero means no usable positive literal.
+	Field    int64  `json:"field,omitempty"` // Protobuf field number, never its capacity.
 }
 
 type ScanResult struct {
@@ -33,8 +34,16 @@ type ScanResult struct {
 
 type Check struct {
 	Constraint
-	Required int64  `json:"required,omitempty"`
-	Result   string `json:"result"`
+	Unit        string `json:"unit"`
+	Reason      string `json:"reason"`
+	Before      int64  `json:"before,omitempty"`
+	Target      int64  `json:"target,omitempty"`
+	TargetDelta *int64 `json:"target_delta,omitempty"`
+	Separate    int64  `json:"separately_encoded,omitempty"`
+	WireBytes   int64  `json:"protobuf_wire_bytes,omitempty"`
+	BearerFloor int64  `json:"compact_bearer_floor_bytes,omitempty"`
+	Required    int64  `json:"required,omitempty"`
+	Result      string `json:"result"`
 }
 
 // Sizes are per signature or combined rollout payload. Framing is excluded.
@@ -75,40 +84,6 @@ const (
 	mtu       = "Network MTU"
 )
 
-func (c Constraint) check(s Sizes) Check {
-	k := Check{Constraint: c, Result: "unknown"}
-	if s.Raw == 0 {
-		return k
-	}
-	// The containing message, token claims, key IDs, header framing and other
-	// overhead are not known. Only a literal binary field can prove a local fit.
-	var exact bool
-	switch c.Kind {
-	case sqlBinary, protoRaw:
-		k.Required, exact = s.Raw, true
-	case apiBase64:
-		k.Required = s.Base64
-	case sqlText, protoText, apiText, header:
-		k.Required = s.Base64URL
-	case body, mtu:
-		k.Required = s.Raw
-	}
-	switch {
-	case c.Limit <= 0 || k.Required == 0:
-		k.Result = "review"
-	case k.Required > c.Limit:
-		k.Result = "likely over limit"
-		if exact {
-			k.Result = "exceeds"
-		}
-	case exact:
-		k.Result = "fits field"
-	default:
-		k.Result = "review"
-	}
-	return k
-}
-
 // Assess receives raw widths from the reviewed migration plan. Pass the larger
 // signature when readers accept either version, or combined bytes when both
 // travel. Zeroes indicate an ordinary repair with no declared size contract.
@@ -118,7 +93,7 @@ func (s ScanResult) Assess(before, after, rollout int64) Report {
 	complete := r.Before.Raw > 0 && r.After.Raw > 0 && r.Rollout.Raw >= max(before, after)
 	r.Blocked = migration && (!complete || s.Coverage.Truncated || s.Coverage.Failed > 0 || len(s.Constraints) == 0)
 	for _, c := range s.Constraints {
-		k := c.check(r.Rollout)
+		k := c.check(r.Before, r.After, r.Rollout, complete && rollout == before+after)
 		r.Checks = append(r.Checks, k)
 		if migration && k.Result != "fits field" {
 			r.Blocked = true
@@ -157,9 +132,14 @@ func (k Check) detail() string {
 	if k.Required <= 0 {
 		return "unknown"
 	}
-	if k.Kind == protoRaw && k.Field > 0 {
-		n := k.Required + int64(len(binary.AppendUvarint(nil, uint64(k.Field)<<3|2))+len(binary.AppendUvarint(nil, uint64(k.Required))))
-		return fmt.Sprintf("%d B (%d B on wire)", k.Required, n)
+	if k.WireBytes > 0 {
+		return fmt.Sprintf("%d B (%d B on wire)", k.Required, k.WireBytes)
+	}
+	if k.BearerFloor > 0 {
+		return fmt.Sprintf("%d B (compact bearer ≥%d B)", k.Required, k.BearerFloor)
+	}
+	if k.Encoding != "" {
+		return fmt.Sprintf("%d (%s)", k.Required, k.Encoding)
 	}
 	if k.Kind == mtu && k.Limit > 0 {
 		return fmt.Sprintf("%d B (≥%d uncompressed packets)", k.Required, 1+(k.Required-1)/k.Limit)
@@ -221,7 +201,7 @@ func (r Report) Markdown() string {
 		if len(checks) > 12 {
 			fmt.Fprintf(&b, "\n%d additional constraints in the impact report.\n", len(checks)-12)
 		}
-		b.WriteString("\nLimits are in bytes unless marked as characters. Text and bearer estimates use unpadded Base64url unless explicitly marked Base64. Uncompressed payload estimates exclude transport overhead.\n")
+		b.WriteString("\nLimits are in bytes unless marked as characters. Text estimates assume unpadded Base64url unless marked otherwise. Compact bearer estimates add the prefix and two separators only. Claims and transport overhead remain unknown.\n")
 	} else {
 		b.WriteString("No supported signature storage, API, token or transport constraint found in scope.\n")
 	}

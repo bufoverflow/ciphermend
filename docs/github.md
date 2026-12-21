@@ -199,3 +199,19 @@ Subscribe to issue comment creation events for PR commands. Ciphermend checks th
 | `@ciphermend unignore` | Clear the PR's stored suppressions. Configuration rules still apply. |
 
 Edited comments, bots, commands from readers and unrelated issues have no effect. A repeated comment ID has no second effect. Obsolete drafts are closed after a complete review with a matching head. Ciphermend keeps the branch. The publication guard counts the changed span after trimming shared leading and trailing lines, including deletions. Distant edits can exceed the conservative 800-line limit. The guard rejects common private-key and credential markers. Use repository secret scanning for broader coverage.
+
+### Operation budgets
+
+Apply these optional per-operation settings separately from relative build limits and the monthly model budget. Values below illustrate a policy for a measured project. Calibrate them against the target worker before enabling promotion.
+
+```yaml
+validation:
+  limits:
+    operation_latency_us: 20000
+    operation_cpu_us: 25000
+    require_operations: true
+```
+
+A positive ceiling is inclusive and requires complete measurements. Zero removes that ceiling. With `require_operations` enabled, a repair without a supported benchmark stays in draft even when no ceiling is set. Values above 60,000,000 microseconds are invalid. Each candidate workload and transitional path must pass independently. The comparison uses the median batch cost per operation and rounds up to whole microseconds. Generic build timings cannot satisfy these limits. The [impact scanner](impact.md) checks storage constraints separately.
+
+The Go generated tag fixture measures 1 KiB synthetic messages and reports encoded and binary output sizes. JavaScript digest measurements cover both small and large byte views. The signature profile measures legacy, replacement and dual operations. All measurements describe the worker and benchmark workload. Calibrate deployment capacity separately.

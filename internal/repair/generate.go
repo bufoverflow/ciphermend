@@ -250,6 +250,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 				return nil, err
 			}
 			if candidate != nil {
+				candidate.limits = c.Validation.Limits
 				for path := range candidate.Files {
 					used[path] = true
 				}
@@ -289,7 +290,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		f := inventory.Finding{ID: "generated-" + Hash([]byte(g.Path))[:24], RuleID: "digest-contract", Mechanism: "generated-repair", Scope: "integration", Path: g.Path,
 			Title: "Respect the byte range in " + g.Export, Description: "Preserve the declared " + g.Algorithm + " digest and " + g.Encoding + " encoding for Uint8Array views.",
 			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
-		p := Candidate{Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
+		p := Candidate{limits: c.Validation.Limits, Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
 			Compatibility: "Whole-buffer digests remain stable. Recompute cached digests of partial views.", Recovery: "Restore the earlier reader and affected cache entries together."}
 		p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))
 		if err != nil {

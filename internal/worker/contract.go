@@ -14,6 +14,7 @@ import (
 )
 
 type Job struct {
+	TagBench    bool                 `json:"tag_benchmark,omitempty"`
 	DigestBench *DigestBenchmark     `json:"digest_benchmark,omitempty"`
 	Signature   *migration.Signature `json:"signature,omitempty"`
 	ID          string               `json:"job_id"`
@@ -58,6 +59,7 @@ type Sample struct {
 	ArtifactBytes int64 `json:"artifact_bytes"`
 }
 type Result struct {
+	TagCosts    *TagCosts         `json:"tag_costs,omitempty"`
 	DigestCosts *DigestCosts      `json:"digest_costs,omitempty"`
 	Signature   *SignatureCosts   `json:"signature_costs,omitempty"`
 	JobID       string            `json:"job_id"`
@@ -92,6 +94,10 @@ var (
 )
 
 func (j Job) valid() bool {
+	if j.TagBench != (j.Regression == "TestCiphermendRawTag") || j.TagBench &&
+		(j.Runtime != "" || j.Module != "" || j.Signature != nil || j.DigestBench != nil || len(j.Files) != 2) {
+		return false
+	}
 	if j.DigestBench != nil && (!j.DigestBench.valid() || j.Runtime != "node" || j.Module != "" || j.Signature != nil || j.Regression != "TestDigestContract") {
 		return false
 	}
@@ -119,6 +125,9 @@ func (j Job) valid() bool {
 	size, tests := 0, 0
 	for name, data := range j.Files {
 		size += len(data)
+		if j.TagBench && !strings.HasSuffix(name, ".go") {
+			return false
+		}
 		if !safeName(name) || len(data) == 0 || size > 1<<20 || (name != "go.mod" && name != "go.sum" && !strings.HasSuffix(name, ".go")) {
 			return false
 		}
@@ -147,7 +156,8 @@ func CheckResult(j Job, r Result) error {
 			return errContract
 		}
 	}
-	if !r.Signature.matches(j.Signature, r.Toolchain) || !r.DigestCosts.matches(j.DigestBench, r.Toolchain) {
+	if !r.TagCosts.matches(j.TagBench) || j.TagBench && r.TagCosts.Toolchain != r.Toolchain ||
+		!r.Signature.matches(j.Signature, r.Toolchain) || !r.DigestCosts.matches(j.DigestBench, r.Toolchain) {
 		return errMeasurement
 	}
 	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {

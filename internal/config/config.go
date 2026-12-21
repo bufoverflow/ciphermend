@@ -56,9 +56,12 @@ type Ignore struct {
 	Expires   *time.Time `yaml:"expires_at" json:"expires_at,omitempty"`
 }
 type Limits struct {
-	Latency  *float64 `yaml:"latency_regression_pct" json:"latency_regression_pct,omitempty"`
-	Memory   *float64 `yaml:"peak_memory_regression_pct" json:"peak_memory_regression_pct,omitempty"`
-	Artifact *int64   `yaml:"artifact_growth_bytes" json:"artifact_growth_bytes,omitempty"`
+	OperationLatency    int64    `yaml:"operation_latency_us" json:"operation_latency_us,omitempty"`
+	OperationCPU        int64    `yaml:"operation_cpu_us" json:"operation_cpu_us,omitempty"`
+	RequireMeasurements bool     `yaml:"require_operations" json:"require_operations,omitempty"`
+	Latency             *float64 `yaml:"latency_regression_pct" json:"latency_regression_pct,omitempty"`
+	Memory              *float64 `yaml:"peak_memory_regression_pct" json:"peak_memory_regression_pct,omitempty"`
+	Artifact            *int64   `yaml:"artifact_growth_bytes" json:"artifact_growth_bytes,omitempty"`
 }
 type Config struct {
 	Version             int        `yaml:"version" json:"version"`
@@ -135,7 +138,7 @@ func inspect(n *yaml.Node, depth int, groupNames bool) error {
 				continue
 			}
 			switch k.Value {
-			case "version", "open_limit", "artifact_growth_bytes", "max-replacement-bytes", "urgent-limit", "cooldown-days", "open-pull-requests-limit":
+			case "operation_latency_us", "operation_cpu_us", "version", "open_limit", "artifact_growth_bytes", "max-replacement-bytes", "urgent-limit", "cooldown-days", "open-pull-requests-limit":
 				if v.Tag != "!!int" {
 					return errors.New("expected integer")
 				}
@@ -151,7 +154,7 @@ func inspect(n *yaml.Node, depth int, groupNames bool) error {
 				if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
 					return errors.New("expected nonempty string")
 				}
-			case "enabled", "on_push", "on_advisory", "auto_promote", "investigation_drafts":
+			case "require_operations", "enabled", "on_push", "on_advisory", "auto_promote", "investigation_drafts":
 				if v.Tag != "!!bool" {
 					return errors.New("expected boolean")
 				}
@@ -235,6 +238,9 @@ func Parse(data []byte) (Config, error) {
 		return c, errors.New("validation.javascript must be node, browser or both")
 	}
 	l := c.Validation.Limits
+	if l.OperationLatency < 0 || l.OperationCPU < 0 || l.OperationLatency > 60000000 || l.OperationCPU > 60000000 {
+		return c, errors.New("expected operation limits in 0..60000000 microseconds")
+	}
 	for _, p := range []*float64{l.Latency, l.Memory} {
 		if p != nil && (*p < 0 || math.IsNaN(*p) || math.IsInf(*p, 0)) {
 			return c, errors.New("invalid validation limit")

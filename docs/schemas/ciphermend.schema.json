@@ -309,6 +309,9 @@
               "minimum": 0,
               "description": "Maximum permitted peak-memory regression, as a percentage of the validation baseline."
             },
+            "operation_latency_us": {"type": "integer", "minimum": 0, "maximum": 60000000},
+            "operation_cpu_us": {"type": "integer", "minimum": 0, "maximum": 60000000},
+            "require_operations": {"type": "boolean"},
             "artifact_growth_bytes": {
               "type": "integer",
               "minimum": 0,
