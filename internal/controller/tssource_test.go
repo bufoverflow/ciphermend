@@ -106,7 +106,7 @@ func TestTypeScriptSourceRejectedBeforeWorker(t *testing.T) {
 	}
 }
 
-func tsDigestCosts(j worker.Job, toolchain string) *worker.DigestCosts {
+func sourceDigestCosts(j worker.Job, toolchain string) *worker.DigestCosts {
 	node, _, _ := strings.Cut(toolchain, "+")
 	width := map[string]int{"sha256": 64, "sha384": 96, "sha512": 128}[j.DigestBench.Algorithm]
 	value := worker.OperationCost{NS: 100000, CPU: 100}
@@ -141,7 +141,7 @@ func TestTypeScriptSourceReview(t *testing.T) {
 					approved = repair.Digest(j.Files)
 					validations++
 					res, err := run(ctx, root, j)
-					res.DigestCosts = tsDigestCosts(j, res.Toolchain)
+					res.DigestCosts = sourceDigestCosts(j, res.Toolchain)
 					switch scenario {
 					case "missing compiler":
 						res.Compiler = ""

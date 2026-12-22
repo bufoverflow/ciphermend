@@ -1,7 +1,7 @@
-# Go, JavaScript and TypeScript validation workers
+# Go, JavaScript, TypeScript and Python validation workers
 
-Hosted and Actions supervisors share the `go-linux-amd64-v1` and
-`js-linux-amd64-v1` profiles.
+Hosted and Actions supervisors share the `go-linux-amd64-v1`,
+`js-linux-amd64-v1` and `python-linux-amd64-v1` profiles.
 The controller supplies a pinned source snapshot, candidate files, immutable
 job digest, image digest, and optional resource limits. Each attempt gets a
 fresh job ID. Only the controller decides whether to publish a change.
@@ -31,6 +31,14 @@ export CIPHERMEND_JS_IMAGE="$(sh docs/examples/build-js.sh)"
 CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(JavaScript|SourcePatch|NPMReview|TypeScript|TypeScriptReview|TypeScriptSourcePatch)$' ./internal/worker ./internal/controller
 ```
 
+For Python, preload the reviewed CPython 3.13 image.
+
+```sh
+export CIPHERMEND_PYTHON_IMAGE=docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+docker pull --platform linux/amd64 "$CIPHERMEND_PYTHON_IMAGE"
+CIPHERMEND_TEST_DOCKER=1 go test -count=1 -run '^TestDockerPython' ./internal/worker ./internal/controller
+```
+
 ## Configure a worker
 
 1. Use a disposable host with a local Docker engine, cgroup v2, an amd64 Linux
@@ -42,7 +50,8 @@ CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(Ja
    supervisor environment to a Unix socket such as `unix:///tmp/docker.sock`.
    Only the Docker client receives this setting. TCP and SSH endpoints are rejected.
 2. Choose an image by repository and SHA-256 manifest digest in the controller's
-   `image` setting for Go or `js_image` for JavaScript and TypeScript. Preload it for hosted validation. The worker never pulls an
+   `image` setting for Go, `js_image` for JavaScript and TypeScript or
+   `python_image` for Python. Preload it for hosted validation. The worker never pulls an
    image itself. Select a trusted image without embedded credentials or volumes.
    Each image must provide a POSIX shell, tar, awk, xargs, cmp and GNU coreutils.
 3. For dependencies, build an image with the complete reviewed baseline and
@@ -54,7 +63,7 @@ CIPHERMEND_TEST_DOCKER=1 go test -p 1 -count=1 -timeout=33m -run '^TestDocker(Ja
    and disables online checksum lookups inside the offline sandbox. The
    approved image and existing go.sum files are trust inputs.
 4. For GitHub Actions, set the HTTPS controller origin and the immutable
-   `CIPHERMEND_IMAGE` and/or `CIPHERMEND_JS_IMAGE` in the operator's
+   `CIPHERMEND_IMAGE`, `CIPHERMEND_JS_IMAGE` or `CIPHERMEND_PYTHON_IMAGE` in the operator's
    [reusable workflow](../../.github/workflows/worker.yml).
    Use an image the GitHub-hosted runner can pull by digest. Pin this workflow's
    commit both in the controller's `workflow_ref` and in the enrolled repository's
@@ -103,6 +112,30 @@ nested modules and vendor trees fail validation.
   for wall time and peak memory, and absolute growth for archive bytes. Missing
   or inconsistent samples block acceptance. Production request latency, protocol
   sizes, network traffic, and other platforms remain outside this workload.
+
+## Python checks
+
+The Python profile uses CPython 3.13 in isolated mode with `-I -S -B`.
+It supports standard-library projects and runs no package installer, build
+backend, startup hook or site customization. Local substitutes for hashlib,
+precompiled Python modules and native extensions block validation.
+
+1. The supervisor sends just the selected `.py` source and its sibling
+   `test_<stem>_ciphermend.py` to each regression container. It loads each
+   by its exact path. The generated `TestDigestContract(subject)` must return
+   the boolean `False` on the baseline and `True` on the candidate. An
+   exception, import failure or missing verdict blocks validation.
+2. A separate container runs existing `test*.py` and `*_test.py` modules
+   on each snapshot when present, up to 100 modules. The supervisor adds
+   the repository root and `src/` to the import path for this phase only.
+   Each module must supply runnable `unittest` cases or a previous Ciphermend
+   regression. Both sides must pass with the same set of test IDs. Skips,
+   expected failures, unsupported standalone test functions and missing
+   dependencies block validation. Projects with no existing test modules
+   still require the independent negative and positive regression checks.
+3. The supervisor alternates three cold bytecode builds of all `.py` files
+   per side. Each sample records compilation time, cgroup CPU time and peak
+   memory, and total compiled `.pyc` bytes including file headers.
 
 ## JavaScript checks
 
@@ -192,9 +225,11 @@ the paired operations. A failing ceiling keeps the PR in draft.
 ## Measuring application operations
 
 For generated digest repairs, the supervisor measures the original backing
-buffer operation and the proposed typed view operation in an empty container.
-The Node harness hashes 1 KiB and 1 MiB views into buffers twice their length
-and checks the selected output encoding. The uncorrected operation processes
+buffer operation and the proposed view operation in an empty container.
+The Node and Python hashlib harnesses hash 1 KiB and 1 MiB views into buffers
+twice their length and check the selected output encoding. Python supports
+hex output and measures copied views using `bytes(view)` when requested.
+The uncorrected operation processes
 different bytes. Compare workload impact separately from hash throughput.
 Timing evidence must match the algorithm, encoding, copy policy, runtime and
 sample counts in the approved job.

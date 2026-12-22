@@ -18,6 +18,7 @@ import (
 	"github.com/bufoverflow/ciphermend/internal/config"
 	"github.com/bufoverflow/ciphermend/internal/impact"
 	"github.com/bufoverflow/ciphermend/internal/inventory"
+	"github.com/bufoverflow/ciphermend/internal/sourcepatch"
 	"github.com/bufoverflow/ciphermend/internal/worker"
 	js "github.com/grafana/sobek/ast"
 	"github.com/grafana/sobek/parser"
@@ -45,6 +46,10 @@ func (g *Goal) GoTag() bool {
 	return g != nil && (g.Kind == "go-raw-tag" || g.Kind == GoSourcePatch)
 }
 
+func (g *Goal) PythonSource() bool {
+	return g != nil && g.Kind == PythonSourcePatch
+}
+
 func (g *Goal) TypeScriptSource() bool {
 	return g != nil && g.Kind == TSSourcePatch
 }
@@ -66,6 +71,11 @@ func (g Goal) valid() bool {
 			g.Algorithm == "hmac-sha256" && g.Encoding == "raw" &&
 			goTagExport.MatchString(g.Export) && g.Export != tagRegression &&
 			len(g.Path) <= 512 && goTagPath.MatchString(g.Path) && !strings.HasSuffix(g.Path, "_test.go")
+	}
+	if g.PythonSource() {
+		return g.RequireModel && err == nil && len(g.SHA) == 64 && len(g.Path) <= 512 && worker.ValidPythonSourcePath(g.Path) &&
+			sourcepatch.ValidPythonIdentifier(g.Export) && g.Encoding == "hex" &&
+			(g.Algorithm == "sha256" || g.Algorithm == "sha384" || g.Algorithm == "sha512")
 	}
 	if g.TypeScriptSource() {
 		return g.RequireModel && err == nil && len(g.SHA) == 64 && len(g.Path) <= 512 &&
@@ -372,12 +382,14 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			continue
 		}
 		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
-		if g.TypeScriptSource() {
+		if g.PythonSource() {
+			test = pythonTestPath(g.Path)
+		} else if g.TypeScriptSource() {
 			test = tsTestPath(g.Path)
 		} else if c.Validation.JavaScript != "node" {
 			continue
 		}
-		if requiresBinding(r, g.Path) || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || !worker.ValidJSTestPath(test) {
+		if requiresBinding(r, g.Path) || !c.Includes(g.Path) || !c.Includes(test) || used[g.Path] || used[test] || test == "" || (!g.PythonSource() && !worker.ValidJSTestPath(test)) {
 			continue
 		}
 		if _, err := dir.Lstat(test); !errors.Is(err, os.ErrNotExist) {
@@ -389,7 +401,14 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		}
 		var site *digestSite
 		var ts *tsSite
-		if g.TypeScriptSource() {
+		var py *pySite
+		if g.PythonSource() {
+			if !uniquePythonModule(dir, g.Path) {
+				r.Gaps = append(r.Gaps, "Ambiguous Python module path in "+g.Path)
+				continue
+			}
+			py = locatePython(data, g)
+		} else if g.TypeScriptSource() {
 			if !uniqueTSModule(dir, g.Path) {
 				r.Gaps = append(r.Gaps, "Ambiguous TypeScript module path in "+g.Path)
 				continue
@@ -398,7 +417,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		} else {
 			site = locateDigest(data, g)
 		}
-		if ts == nil && site == nil {
+		if ts == nil && site == nil && py == nil {
 			r.Gaps = append(r.Gaps, "Digest contract has an unsupported source shape in "+g.Path)
 			continue
 		}
@@ -413,9 +432,14 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		f := inventory.Finding{ID: "generated-" + Hash([]byte(g.Path))[:24], RuleID: "digest-contract", Mechanism: "generated-repair", Scope: "integration", Path: g.Path,
 			Title: "Respect the byte range in " + g.Export, Description: "Preserve the declared " + g.Algorithm + " digest and " + g.Encoding + " encoding for Uint8Array views.",
 			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
+		if py != nil {
+			f.Description = "Preserve the declared " + g.Algorithm + " digest and hex encoding for contiguous byte memoryviews."
+		}
 		p := Candidate{limits: c.Validation.Limits, Goal: &g, site: site, Finding: f, Runtime: "node", TypeScript: r.Coverage.TypeScript > 0, Regression: "TestDigestContract", TestPath: test, Impact: *hints,
 			Compatibility: "Whole-buffer digests remain stable. Recompute cached digests of partial views.", Recovery: "Restore the earlier reader and affected cache entries together."}
-		if ts != nil {
+		if py != nil {
+			p.pySite, p.TypeScript, p.Runtime = py, false, "python"
+		} else if ts != nil {
 			p.tsSite, p.TypeScript, p.Runtime = ts, true, "both"
 		} else if g.Kind != JSSourcePatch {
 			p, err = p.WithProgram("VIEW|" + strings.ToUpper(g.Algorithm+"|"+g.Encoding))

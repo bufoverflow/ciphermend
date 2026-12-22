@@ -89,7 +89,9 @@ func (s *Service) dispatch(ctx context.Context, repo Remote, root string, job wo
 	}
 	const filename = "ciphermend.yml"
 	inputs := map[string]string{"job_id": job.ID}
-	if job.Runtime != "" {
+	if job.Runtime == "python" {
+		inputs["python"] = "true"
+	} else if job.Runtime != "" {
 		inputs["javascript"] = "true"
 	}
 	runID, err := repo.Dispatch(ctx, filename, repo.DefaultBranch(), inputs)

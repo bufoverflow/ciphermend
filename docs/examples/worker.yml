@@ -9,6 +9,10 @@ on:
         description: Controller dispatch identifier
         required: true
         type: string
+      python:
+        description: Preload the operator-pinned Python image
+        type: boolean
+        default: false
       javascript:
         description: Preload the operator-pinned JavaScript and TypeScript image
         type: boolean
@@ -25,4 +29,5 @@ jobs:
     #   OPERATOR_READ_TOKEN: ${{ secrets.OPERATOR_READ_TOKEN }}
     with:
       job_id: ${{ inputs.job_id }}
+      python: ${{ inputs.python }}
       javascript: ${{ inputs.javascript }}

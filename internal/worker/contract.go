@@ -40,16 +40,27 @@ type Limits struct {
 }
 
 const (
-	Profile   = "go-linux-amd64-v1"
-	JSProfile = "js-linux-amd64-v1"
-	repeats   = 3
+	Profile       = "go-linux-amd64-v1"
+	JSProfile     = "js-linux-amd64-v1"
+	PythonProfile = "python-linux-amd64-v1"
+	repeats       = 3
 )
 
 func (j Job) Profile() string {
+	if j.Runtime == "python" {
+		return PythonProfile
+	}
 	if j.Runtime != "" {
 		return JSProfile
 	}
 	return Profile
+}
+
+func (j Job) runtimes() []string {
+	if j.Runtime == "python" {
+		return []string{"python"}
+	}
+	return jsRuntimes(j.Runtime)
 }
 
 type Sample struct {
@@ -108,8 +119,14 @@ func (j Job) valid() bool {
 		!commitPattern.MatchString(j.SourceSHA) || !imagePattern.MatchString(j.Image) || len(j.Files) == 0 {
 		return false
 	}
-	if j.Runtime != "" {
+	switch j.Runtime {
+	case "python":
+		return j.DigestBench != nil && !j.TypeScript && j.From == "" && j.Version == ""
+	case "node", "browser", "both":
 		return j.validJS()
+	case "":
+	default:
+		return false
 	}
 	if j.TestPath != "" || j.TypeScript {
 		return false
@@ -142,7 +159,7 @@ func (j Job) valid() bool {
 // recheck lease, policy, source and any evidence external to this test profile.
 func CheckResult(j Job, r Result) error {
 	if !j.valid() || !r.Passed || r.JobID != j.ID || r.Digest != j.Digest || r.SourceSHA != j.SourceSHA ||
-		r.Profile != j.Profile() || r.Runtime != j.Runtime || !slices.Equal(r.Runtimes, jsRuntimes(j.Runtime)) ||
+		r.Profile != j.Profile() || r.Runtime != j.Runtime || !slices.Equal(r.Runtimes, j.runtimes()) ||
 		r.Regression != j.Regression || r.Resolved != (j.Module != "") {
 		return errContract
 	}
@@ -163,7 +180,11 @@ func CheckResult(j Job, r Result) error {
 	if j.TypeScript != (r.Compiler != "") || j.TypeScript && !tsCompiler.MatchString(r.Compiler) {
 		return errMeasurement
 	}
-	if j.Runtime != "" {
+	if j.Runtime == "python" {
+		if !pythonToolchain.MatchString(r.Toolchain) {
+			return errMeasurement
+		}
+	} else if j.Runtime != "" {
 		if !validJSToolchain(j.Runtime, r.Toolchain) {
 			return errMeasurement
 		}

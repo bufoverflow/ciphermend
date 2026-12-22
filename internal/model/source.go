@@ -15,8 +15,10 @@ const goSourceInstruction = "Write only the Go function body that returns a raw 
 
 const tsSourceInstruction = "Write only TypeScript const statements that hash the selected Uint8Array bytes using await globalThis.crypto.subtle.digest. Use the supplied parameter directly or bind it to a local const. Keep the requested SHA algorithm. Never use .buffer. End with a const declaration assigning the awaited digest to the supplied output name. Use semicolons. No type annotations, imports, encoding, return, JSX, comments or markdown. If uncertain, return DEFER."
 
+const pythonSourceInstruction = "Write only a Python function body that hashes the selected bytes of the supplied memoryview. Call the supplied hashlib factory on the parameter directly. Assign the hash object to a local variable of your choice, then return its hexdigest(). Keep both statements left-aligned on separate lines. No .obj, imports, comments or markdown. If uncertain, return DEFER."
+
 func isSourceInstruction(prompt string) bool {
-	return prompt == sourceInstruction || prompt == goSourceInstruction || prompt == tsSourceInstruction
+	return prompt == sourceInstruction || prompt == goSourceInstruction || prompt == tsSourceInstruction || prompt == pythonSourceInstruction
 }
 
 // Profile.Validate checks the TLS scheme, userinfo, query and fragment.
@@ -36,6 +38,10 @@ func (p Profile) localMeter() bool {
 // Bind each prompt to its exact language and context. TypeScript needs only
 // the input and output identifiers. No file content or JSX is forwarded.
 func validSourceInput(prompt string, m map[string]string) bool {
+	if prompt == pythonSourceInstruction {
+		return len(m) == 6 && m["task"] == "python-source-patch" && m["input"] == "memoryview" &&
+			m["encoding"] == "hex" && digestContract(m) && sourcepatch.ValidPythonBindings(m["factory"], m["param"], m["algorithm"])
+	}
 	if prompt == tsSourceInstruction {
 		return len(m) == 7 && m["task"] == "ts-source-patch" && m["input"] == "uint8array" &&
 			(m["language"] == "ts" || m["language"] == "tsx") &&
@@ -87,6 +93,10 @@ func validSourceDecision(r Response, prompt string, data, raw []byte) bool {
 	}
 	if prompt == tsSourceInstruction {
 		_, err := sourcepatch.CheckTS(r.Note, m["param"], m["output"], m["algorithm"])
+		return err == nil
+	}
+	if prompt == pythonSourceInstruction {
+		_, err := sourcepatch.CheckPython(r.Note, m["factory"], m["param"], m["algorithm"])
 		return err == nil
 	}
 	_, err := sourcepatch.Check(r.Note, m["factory"], m["param"], m["algorithm"], m["encoding"])

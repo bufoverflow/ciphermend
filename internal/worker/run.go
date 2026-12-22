@@ -39,7 +39,9 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 		r.Passed = false
 		return r, err
 	}
-	if j.Runtime != "" {
+	if j.Runtime == "python" {
+		err = validatePython(ctx, base, candidate, j, run, &r)
+	} else if j.Runtime != "" {
 		err = validateJS(ctx, base, candidate, j, run, &r)
 	} else {
 		err = validateGo(ctx, base, candidate, j, run, &r)
@@ -72,6 +74,8 @@ func validate(ctx context.Context, files snapshot, j Job, run executor) (Result,
 	}
 	if j.Runtime == "" {
 		r.Summary = "Go tests and cold build measurements passed on Linux/amd64 with cgo disabled"
+	} else if j.Runtime == "python" {
+		r.Summary = "Python regression, available unittest cases and cold bytecode compilation checks passed on Linux/amd64"
 	} else if j.TypeScript {
 		r.Summary = "TypeScript type checks, runtime tests and cold installation measurements passed on Linux/amd64"
 	} else {
@@ -152,6 +156,9 @@ func measure(ctx context.Context, j Job, run executor, r *Result, before, after 
 			var sample Sample
 			var version string
 			_, err = fmt.Sscan(string(out), &version, &sample.LatencyNS, &sample.CPUMicrosec, &sample.PeakBytes, &sample.ArtifactBytes)
+			if j.Runtime == "python" && string(out) != fmt.Sprintf("%s %d %d %d %d\n", version, sample.LatencyNS, sample.CPUMicrosec, sample.PeakBytes, sample.ArtifactBytes) {
+				return errMeasurement
+			}
 			if j.TypeScript {
 				if code != 0 {
 					return fmt.Errorf("%s TypeScript type check or offline build failed", []string{"baseline", "candidate"}[side])

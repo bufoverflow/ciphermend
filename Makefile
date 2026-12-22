@@ -34,10 +34,11 @@ test-race: ## Run uncached tests with the race detector
 	$(GO) test -race -count=1 ./...
 	$(GO) test -C examples/interop -race -count=1 ./...
 
-examples: build ## Scan the Go, JavaScript and TypeScript examples
+examples: build ## Scan the Go, JavaScript, TypeScript and Python examples
 	bin/ciphermend scan -root examples/interop -recipes docs/examples/interop.json
 	bin/ciphermend scan -root examples/javascript -recipes docs/examples/webcrypto.json -config examples/javascript/.github/ciphermend.yml
 	bin/ciphermend scan -root examples/typescript -recipes docs/examples/typescript.json -config examples/typescript/.github/ciphermend.yml
+	bin/ciphermend scan -root examples/python -goals docs/examples/python-source-goals.json -config examples/python/.github/ciphermend.yml
 	bin/ciphermend scan -root examples/signatures -recipes docs/examples/signatures.json -config examples/signatures/.github/ciphermend.yml -format impact
 	bin/ciphermend scan -root examples/generation -goals docs/examples/goals.json -config examples/generation/.github/ciphermend.yml
 
@@ -47,7 +48,7 @@ scan: ## Write a local inventory as JSON (ROOT defaults to .)
 cbom: ## Write a CycloneDX inventory for ROOT
 	@$(GO) run ./cmd/ciphermend scan -root "$(ROOT)" -format cbom
 
-test-docker: ## Run integration tests with preloaded Go and JS images
+test-docker: ## Run integration tests with preloaded Go and JS images, plus Python when configured
 	@test -n "$$CIPHERMEND_JS_IMAGE" || { echo 'Set CIPHERMEND_JS_IMAGE to the preloaded image digest. See internal/worker/README.md.' >&2; exit 1; }
 	CIPHERMEND_TEST_DOCKER=1 $(GO) test -p 1 -count=1 -timeout=33m ./internal/worker ./internal/repair ./internal/controller
 

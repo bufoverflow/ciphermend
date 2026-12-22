@@ -28,7 +28,7 @@ func (s *Service) authorize(g Grant, c config.Config) error {
 	if c.Execution.Backend == "github-actions" && (!g.AllowActions || s.C.Workflow == "" || s.C.BaseURL == "") || c.Execution.Backend == "hosted" && !g.AllowHosted {
 		return errors.New("unauthorized backend")
 	}
-	if c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile {
+	if c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile && c.Validation.Profile != worker.PythonProfile {
 		return errors.New("unsupported validation profile")
 	}
 	return nil
@@ -99,7 +99,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 		return err
 	}
 	ref := registryRef(reg)
-	policy := repair.Digest([]any{"core-gates-v1", ref, s.C.RegistryKey, g.CoreVerifier, g.MirrorID, g.MirrorFor, g.AllowPrivate, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, repair.Hash(s.NPMCatalog)})
+	policy := repair.Digest([]any{"core-gates-v1", ref, s.C.RegistryKey, g.CoreVerifier, g.MirrorID, g.MirrorFor, g.AllowPrivate, c, g.recipes, g.goals, model.ReviewVersion, s.C.Image, s.C.JSImage, s.C.PythonImage, s.C.Workflow, s.C.Profiles[g.Profile], worker.Profile, worker.JSProfile, worker.PythonProfile, repair.Hash(s.NPMCatalog)})
 	if len(st.Current) == 1 && st.Current[0] == "push" && !c.Reviews.Push && st.Policy == policy && len(st.Records) == 0 {
 		st.Status = "push_disabled"
 		return nil
@@ -310,7 +310,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	c := st.Config
 	f := p.Finding
 	image := s.C.Image
-	if p.Runtime != "" {
+	if p.Runtime == "python" {
+		image = s.C.PythonImage
+	} else if p.Runtime != "" {
 		image = s.C.JSImage
 	}
 	job := p.Job(g.ID, st.SHA, image, c)
@@ -367,7 +369,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 		if ref := st.Report.Registry; ref != nil {
 			body += fmt.Sprintf("\n\nRegistry generation %d, digest `%s`.", ref.Generation, ref.Digest)
 		}
-		if job.Runtime != "" {
+		if job.Runtime == "python" {
+			body += " Both snapshots require isolated Python validation and any discovered repository unittest cases."
+		} else if job.Runtime != "" {
 			label := map[string]string{"browser": "Chromium", "node": "Node.js", "both": "Node.js and Chromium"}[job.Runtime]
 			if job.TypeScript {
 				body += " Both snapshots require TypeScript type checking and tests in " + label + "."
@@ -382,6 +386,8 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			language, scope := "JavaScript", "Only the pinned function was editable."
 			if p.Goal.GoTag() {
 				language, scope = "Go", "The model could edit only the pinned function body. Ciphermend removed the unused hex import."
+			} else if p.Goal.PythonSource() {
+				language, scope = "Python", "Only the pinned function body was editable. Imports and the signature were preserved."
 			} else if p.Goal.TypeScriptSource() {
 				language, scope = p.Goal.TSLanguage(), "Only the Web Crypto statements were editable. Types, encoding and any JSX were preserved."
 			}
@@ -549,7 +555,9 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 
 func measurement(r worker.Result) string {
 	rows := []string{"**Build measurements** (" + r.Toolchain + ", Linux amd64, isolated cold builds). These measure the build, not production request latency.", "", "|Version|Wall time (ms)|CPU (ms)|Peak bytes|Build artifacts (bytes)|", "|---|---:|---:|---:|---:|"}
-	if r.Runtime != "" {
+	if r.Runtime == "python" {
+		rows[0] = "**Python measurements** (" + r.Toolchain + ", Linux amd64). Samples cover isolated bytecode compilation. Tests and production request latency are excluded."
+	} else if r.Runtime != "" {
 		rows[0] = "**JavaScript measurements** (" + r.Toolchain + ", Linux amd64). Samples cover isolated offline setup and syntax checks. Production request latency and network traffic remain unmeasured."
 		if r.Compiler != "" {
 			rows[0] = "**TypeScript measurements** (" + r.Toolchain + ", " + r.Compiler + ", Linux amd64). The baseline and candidate passed type checking. Samples cover offline installation, JavaScript syntax checks and TypeScript checking without emit. Test bundling, test execution and production latency are excluded."

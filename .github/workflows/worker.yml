@@ -10,6 +10,9 @@ on:
       job_id:
         required: true
         type: string
+      python:
+        type: boolean
+        default: false
       javascript:
         type: boolean
         default: false
@@ -25,6 +28,7 @@ jobs:
       # Set these in this trusted workflow before pinning its commit.
       CIPHERMEND_URL: https://controller.example.org
       # Use the same pullable repository@sha256 digest as controller.js_image.
+      CIPHERMEND_PYTHON_IMAGE: docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
       CIPHERMEND_JS_IMAGE: ''
       CIPHERMEND_IMAGE: docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
     steps:
@@ -60,10 +64,13 @@ jobs:
       - name: Preload approved image
         shell: bash
         env:
+          PYTHON: ${{ inputs.python }}
           JAVASCRIPT: ${{ inputs.javascript }}
         run: |
           set -euo pipefail
+          [[ "$PYTHON:$JAVASCRIPT" != true:true ]]
           image="$CIPHERMEND_IMAGE"
+          if [[ "$PYTHON" == true ]]; then image="$CIPHERMEND_PYTHON_IMAGE"; fi
           if [[ "$JAVASCRIPT" == true ]]; then image="$CIPHERMEND_JS_IMAGE"; fi
           [[ "$image" =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$ ]]
           docker pull --platform=linux/amd64 "$image"

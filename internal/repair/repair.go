@@ -57,6 +57,7 @@ type Candidate struct {
 	site                                *digestSite
 	tagSite                             *goTagSite
 	tsSite                              *tsSite
+	pySite                              *pySite
 	Signature                           *migration.Signature
 	Impact                              impact.Report
 	Finding                             inventory.Finding
@@ -355,6 +356,12 @@ func (p Candidate) Notes() string {
 	return fmt.Sprintf("%s\n\nCompatibility: %s\n\nRecovery: %s", p.Finding.Title, p.Compatibility, p.Recovery)
 }
 func (p Candidate) Verified(job worker.Job, result worker.Result) bool {
+	if p.pySite != nil || p.Goal.PythonSource() {
+		if p.pySite == nil || p.Private || p.Finding.Scope != "integration" || !p.Goal.PythonSource() || *p.Goal != p.pySite.goal || p.Runtime != "python" || p.TypeScript ||
+			p.TestPath != pythonTestPath(p.Goal.Path) || p.Finding.Path != p.Goal.Path || p.Regression != "TestDigestContract" {
+			return false
+		}
+	}
 	if p.tsSite != nil && (!p.Goal.TypeScriptSource() || *p.Goal != p.tsSite.goal ||
 		p.TestPath != tsTestPath(p.Goal.Path) || p.Runtime != "both" || !p.TypeScript ||
 		p.Finding.Path != p.Goal.Path || p.Regression != "TestDigestContract") {

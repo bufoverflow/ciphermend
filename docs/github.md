@@ -74,6 +74,8 @@ The example still queries `api.osv.dev`. To use a local catalog, replace `osv_ur
 The bearer token grants access to the repository report, review requests and suppressions. Keep it separate from GitHub credentials.
 
 Use the same pinned image per language on both backends. For hosted validation, preload each configured image on the worker host.
+For [Python](model.md#repository-specific-python-source-edits), set `python_image` to the reviewed CPython 3.13 image digest. [Inventory](python-inventory.md) uses a trusted host interpreter and never imports the target repository.
+
 For [JavaScript](javascript.md) and [TypeScript including TSX](typescript.md), set `js_image` and supply reviewed npm metadata in `npm_catalog_file` for dependency repairs. Typed projects require an image with the TypeScript compiler and esbuild.
 The Docker engine must enforce cgroup v2 limits of two CPUs, 2 GiB of memory and 256 processes.
 The validator runs offline. Supply the approved Go dependency graphs in `/opt/proxy` inside the Go image.
@@ -87,7 +89,7 @@ Protect both default branches and review changes to either workflow.
 
 1. Set `public_url` to the HTTPS origin of the controller, with no path or trailing slash.
 2. Set `CIPHERMEND_URL` to that origin in the [reusable workflow](../.github/workflows/worker.yml).
-3. Set `CIPHERMEND_IMAGE` for Go and `CIPHERMEND_JS_IMAGE` for JavaScript and TypeScript to match the controller’s `image` and `js_image` fields. Allow the runner to pull the required images.
+3. Set `CIPHERMEND_IMAGE` for Go and `CIPHERMEND_JS_IMAGE` for JavaScript and TypeScript to match the controller’s `image` and `js_image` fields. For Python set `CIPHERMEND_PYTHON_IMAGE` to match `python_image` and forward the boolean `python` input from the [caller workflow](examples/worker.yml). Allow the runner to pull the required images.
 4. Commit the reviewed workflow and the supervisor source together in the operator repository. Record the full 40-character commit SHA.
 5. Set `workflow_ref` to `OWNER/REPO/.github/workflows/worker.yml@SHA` with the actual owner, repository and SHA.
 6. Copy the [caller](examples/worker.yml) to `.github/workflows/ciphermend.yml` in the adopting repository. Replace the entire `uses` value with that exact `workflow_ref`.

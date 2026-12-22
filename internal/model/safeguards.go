@@ -103,6 +103,8 @@ func reviewInput(raw []byte) (data []byte, prompt string, err error) {
 	switch m["task"] {
 	case "js-source-patch":
 		prompt = sourceInstruction
+	case "python-source-patch":
+		prompt = pythonSourceInstruction
 	case "ts-source-patch":
 		prompt = tsSourceInstruction
 	case "go-source-patch":

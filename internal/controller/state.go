@@ -39,6 +39,7 @@ type Settings struct {
 	Workflow    string                   `json:"workflow_ref"`
 	Image       string                   `json:"image"`
 	JSImage     string                   `json:"js_image"`
+	PythonImage string                   `json:"python_image,omitempty"`
 	OSVURL      string                   `json:"osv_url"`
 	Catalog     string                   `json:"catalog_file"`
 	NPMCatalog  string                   `json:"npm_catalog_file"`
@@ -252,7 +253,7 @@ func (s *Service) Init(client *forge.Client) error {
 		s.NPMCatalog = data
 	}
 	pin := regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[0-9a-f]{64}$`)
-	if s.C.Image == "" && s.C.JSImage == "" || s.C.Image != "" && !pin.MatchString(s.C.Image) || s.C.JSImage != "" && !pin.MatchString(s.C.JSImage) {
+	if s.C.Image == "" && s.C.JSImage == "" && s.C.PythonImage == "" || s.C.PythonImage != "" && !pin.MatchString(s.C.PythonImage) || s.C.Image != "" && !pin.MatchString(s.C.Image) || s.C.JSImage != "" && !pin.MatchString(s.C.JSImage) {
 		return errors.New("expected a digest-pinned validation image")
 	}
 	stateKey := os.Getenv("CIPHERMEND_STATE_KEY")

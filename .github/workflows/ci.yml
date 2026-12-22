@@ -34,6 +34,18 @@ jobs:
         run: |
           docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
           CIPHERMEND_TEST_DOCKER=1 go test -v -count=1 -run '^TestDockerGoSourcePatch$' ./internal/controller
+      - name: Check Python inventory and the operator-pinned digest goal
+        run: |
+          go run ./cmd/ciphermend scan -root examples/python -config examples/python/.github/ciphermend.yml -goals docs/examples/python-source-goals.json |
+            jq -e '.repairs | length == 1 and .[0].runtime == "python" and .[0].state == "needs-review"'
+      - name: Validate Python source repairs in isolated containers
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          CIPHERMEND_PYTHON_IMAGE: docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+          CIPHERMEND_TEST_DOCKER: '1'
+        run: |
+          docker pull --platform linux/amd64 "$CIPHERMEND_PYTHON_IMAGE"
+          go test -v -count=1 -p 1 -run '^TestDockerPython' ./internal/worker ./internal/controller
       - name: Exercise the offline Docker worker
         if: github.event_name == 'workflow_dispatch'
         run: |

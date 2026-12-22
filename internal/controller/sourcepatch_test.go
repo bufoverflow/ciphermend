@@ -56,7 +56,12 @@ func installSourceModel(t *testing.T, s *Service, replies sourceReplies) *atomic
 			"factory": factory, "param": param,
 			"expression": factory + "('sha384').update(new Uint8Array(" + param + ".buffer)).digest('base64url')",
 		}
-		if replies.language != "" {
+		if replies.language == "python" {
+			want = map[string]string{
+				"task": "python-source-patch", "input": "memoryview", "algorithm": replies.algorithm, "encoding": "hex",
+				"factory": replies.factory, "param": replies.param,
+			}
+		} else if replies.language != "" {
 			want = map[string]string{
 				"task": "ts-source-patch", "input": "uint8array", "algorithm": replies.algorithm, "encoding": "hex",
 				"language": replies.language, "param": replies.param, "output": replies.output,

@@ -27,8 +27,8 @@ func (b *DigestBenchmark) valid() bool {
 		(b.Encoding == "hex" || b.Encoding == "base64" || b.Encoding == "base64url")
 }
 
-// A JavaScript digest can live in a typed project. Choose the required
-// runtimes from the actual files, never from the project-wide compiler flag.
+// Bind every benchmark to the expected source and oracle. A JavaScript
+// digest can live in a typed project, so inspect the files themselves.
 func (j Job) validDigestJob() bool {
 	if !j.DigestBench.valid() || j.Module != "" || j.Signature != nil || j.Regression != "TestDigestContract" ||
 		len(j.Files) != 2 || j.Files[j.TestPath] == nil {
@@ -37,6 +37,12 @@ func (j Job) validDigestJob() bool {
 	for name := range j.Files {
 		if name == j.TestPath {
 			continue
+		}
+		if j.Runtime == "python" {
+			return j.DigestBench.Encoding == "hex" && ValidPythonSourcePath(name) &&
+				j.TestPath == PythonTestPath(name) && safeName(j.TestPath) &&
+				len(j.Files[name]) > 0 && len(j.Files[name]) <= 1<<20 &&
+				len(j.Files[j.TestPath]) > 0 && len(j.Files[j.TestPath]) <= 1<<20
 		}
 		if !IsTypeScript(name) && !IsTypeScript(j.TestPath) {
 			return j.Runtime == "node"
@@ -48,9 +54,19 @@ func (j Job) validDigestJob() bool {
 	return false
 }
 
-// The synthetic benchmark runs in a separate Node-only container. Bind its
-// exact Node version to both runtime checks without accepting partial evidence.
+// Bind the isolated synthetic benchmark to the checked runtime. For "both"
+// require evidence from the compiler and both runtime checks.
 func (r Result) digestToolchain() string {
+	if r.Runtime == "python" {
+		if r.Profile != PythonProfile || r.Compiler != "" || !slices.Equal(r.Runtimes, []string{"python"}) ||
+			!pythonToolchain.MatchString(r.Toolchain) {
+			return ""
+		}
+		return r.Toolchain
+	}
+	if pythonToolchain.MatchString(r.Toolchain) {
+		return ""
+	}
 	if r.Runtime != "both" {
 		return r.Toolchain
 	}
@@ -85,9 +101,16 @@ func benchmarkDigests(ctx context.Context, j Job, run executor) (*DigestCosts, e
 		return nil, errContract
 	}
 	script := "set -eu\nexec node --input-type=commonjs - \"$1\" \"$2\" \"$3\" <<'BENCHMARK'\n" + digestBenchmark + "\nBENCHMARK\n"
+	if j.Runtime == "python" {
+		if b.Encoding != "hex" {
+			return nil, errContract
+		}
+		script = pythonBenchmarkScript
+	}
 	out, code, err := run(ctx, j.Image, nil, script, b.Algorithm, b.Encoding, strconv.FormatBool(b.Copy))
 	var costs DigestCosts
-	if err != nil || code != 0 || len(out) > 8192 || json.Unmarshal(out, &costs) != nil || !costs.matches(b, costs.Toolchain) {
+	if err != nil || code != 0 || len(out) > 8192 || json.Unmarshal(out, &costs) != nil ||
+		(j.Runtime == "python") != pythonToolchain.MatchString(costs.Toolchain) || !costs.matches(b, costs.Toolchain) {
 		return nil, errors.New("isolated digest benchmark unavailable")
 	}
 	return &costs, nil
@@ -97,7 +120,8 @@ func (m *DigestCosts) matches(b *DigestBenchmark, toolchain string) bool {
 	if m == nil || b == nil {
 		return m == nil && b == nil
 	}
-	if !b.valid() || *b != m.DigestBenchmark || !validJSToolchain("node", toolchain) || m.Toolchain != toolchain {
+	validRuntime := validJSToolchain("node", toolchain) || pythonToolchain.MatchString(toolchain) && b.Encoding == "hex"
+	if !b.valid() || *b != m.DigestBenchmark || !validRuntime || m.Toolchain != toolchain {
 		return false
 	}
 	raw := map[string]int{"sha256": 32, "sha384": 48, "sha512": 64}[b.Algorithm]
@@ -138,7 +162,11 @@ func (m *DigestCosts) Markdown() string {
 	if m.Copy {
 		mode = "a copy of the selected view"
 	}
-	fmt.Fprintf(&out, "Synthetic Node.js digest benchmark (%s, %s). Encoded output measured %d B before and %d B after. The original hashes the whole backing buffer. The patch hashes %s. The original processes twice as many bytes, so these measurements cannot establish an equal-work speedup or predict production latency.\n\n", m.Algorithm, m.Encoding, m.BeforeBytes, m.AfterBytes, mode)
+	runtime := "Node.js"
+	if pythonToolchain.MatchString(m.Toolchain) {
+		runtime = "Python hashlib"
+	}
+	fmt.Fprintf(&out, "Synthetic %s digest benchmark (%s, %s). Encoded output measured %d B before and %d B after. The original hashes the whole backing buffer. The patch hashes %s. The original processes twice as many bytes, so these measurements cannot establish an equal-work speedup or predict production latency.\n\n", runtime, m.Algorithm, m.Encoding, m.BeforeBytes, m.AfterBytes, mode)
 	out.WriteString("Median wall time and process CPU per operation in microseconds across three batches after warm-up.\n\n")
 	out.WriteString("|View|Backing|Batch|Metric|Before|After|Delta|\n|---|---|---:|---|---:|---:|---:|\n")
 	for i, c := range m.Cases {

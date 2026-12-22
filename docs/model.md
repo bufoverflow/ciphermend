@@ -36,7 +36,7 @@ The controller checks the proposal against the original contract locally.
 
 The standard adapters receive no repository name, source, logs,
 recipe text, keys or previous completions. Local JavaScript generation adds two bindings and a normalized expression.
-Local Go generation adds the two import aliases and parameter names. TypeScript adds the file language and input and output identifiers. Model output cannot run tools, supply
+Local Go generation adds the two import aliases and parameter names. TypeScript adds the file language and input and output identifiers. Python adds the parameter and hashlib constructor identifiers. Model output cannot run tools, supply
 verification evidence or authorize publication.
 
 ## Register a profile
@@ -288,6 +288,7 @@ The following source-bound goals are available.
 | [JavaScript digest](examples/goals.json) | Digest only the requested byte view, optionally copying it | Exact output checks on empty, partial and non-ASCII inputs plus operation benchmarks |
 | [JavaScript source](examples/source-goals.json) | Write statements within one pinned digest function | Source data flow, independently generated regression, isolated tests, exact file digest and reference operation measurements |
 | [TypeScript and TSX source](examples/ts-source-goals.json) | Write the Web Crypto digest statements for a pinned byte-view function | Type checking, import resolution, generated digest assertions in Node.js and Chromium, matched source and test hashes |
+| [Python source](examples/python-source-goals.json) | Hash a contiguous memoryview using its selected bytes | Constrained Python statements, Go-computed vectors, isolated unittest checks and CPython benchmarks |
 | [Go source](examples/go-source-goal.json) | Write the body of a pinned raw-tag function | Go AST and data flow, RFC 4231 checks, isolated validation, independent signed core evidence |
 | [Go authentication tag](examples/rawtag-goal.json) | Return the raw HMAC-SHA-256 bytes required by the pinned API | Published known answers and separate core verification |
 
@@ -360,3 +361,21 @@ The model receives only seven fields. For the TSX example it receives the follow
 A reply may defer or supply at most 12 immutable declarations within 1,024 ASCII bytes. The [source checker](../internal/sourcepatch/ts.go) follows the original view through local names and at most one copy. It requires a single awaited digest with the authorized algorithm and output name. New imports, property access on the input, unrelated calls, assertions, directives, types and JSX are rejected. Only the digest declaration is replaced. Ciphermend reparses the result and requests a separate comparison of the derived operation to the contract. The comparison may use the same model. Invalid or deferred responses have no recipe fallback.
 
 Ciphermend computes expected digests in Go for empty, partial and non-ASCII byte views. It creates a sibling `*.ciphermend.ts` regression and checks its import against both the compiler and the bundler. The baseline must return an explicit mismatch and the candidate must pass in both Node.js and Chromium, with type checks and the repository tests. Exceptions cannot demonstrate a baseline mismatch. The PR carries the source hash and the digest of both files. The timing table measures a synthetic Node.js reference operation. Measure browser Web Crypto latency separately before relying on performance estimates. Replay can reuse approved statements but requires fresh validation.
+
+## Repository-specific Python source edits
+
+The [example](../examples/python/fingerprint.py) hashes `payload.obj`, which also includes bytes outside a slice. The [operator goal](examples/python-source-goals.json) authorizes a repair in a private repository. Keep the goals file outside the target checkout. Pin the entire original file by SHA-256, its path and function, the approved SHA-256, SHA-384 or SHA-512 algorithm, hexadecimal output and `require_model: true`. Existing whole-buffer outputs should remain unchanged. Review callers and recompute affected cached partial digests before rollout.
+
+Use only for **contiguous byte memoryviews**. Direct hashing may fail for strided views. This contract deliberately limits generation to a small UTF-8 Python module with a single hashlib import, one plain function, an optional memoryview parameter annotation and a single backing-object digest return. Both module and direct constructor aliases work. Ambiguous imports, test paths, decorators, additional statements, occupied regression paths or stale file pins prevent generation. [Inventory coverage](python-inventory.md) is broader than automatic repair coverage.
+
+The controller requires the loopback HTTPS metered adapter, a funded repository model profile, and the `auto` or `python-linux-amd64-v1` validation profile. Preload the [pinned CPython 3.13 worker image](../internal/worker/README.md#python-checks) and set the same digest in `python_image`. The offline CLI can preview the proposal. Only the controller can authorize model calls.
+
+The first request contains the following six fields for the example.
+
+```json
+{"task":"python-source-patch","input":"memoryview","algorithm":"sha256","encoding":"hex","factory":"hashes.sha256","param":"payload"}
+```
+
+The model returns `DEFER` or Python statements in the metered response's `note`. A Go checker accepts a single data flow from the supplied view through the approved constructor and hexadecimal output. It allows local assignments, a single optional copy and an explicit update. Imports, control flow, other calls and extra file edits fail closed. A separate request reviews the operation summary without receiving source. Cached replies go through the same checks.
+
+Ciphermend supplies expected results from Go for empty, text and binary slices. The isolated worker requires the original to disagree and the patch to agree. It verifies the generated unittest entry point and compares existing unittest results on both snapshots. After merging, run the generated regression like a regular test, for example `python3 -m unittest test_fingerprint_ciphermend` from the example directory. The worker installs no dependencies and cannot validate arbitrary pytest suites. It measures cold compilation, compiled size and synthetic digest costs at 1 KiB and 1 MiB. Production latency requires separate measurement.

@@ -180,6 +180,17 @@ func TestSourceRejectsUntrustedInputAndNonlocalProviders(t *testing.T) {
 			t.Fatal("invalid metadata or route passed preflight")
 		}
 	}
+	py := pythonSourceInput()
+	for key := range py {
+		m := maps.Clone(py)
+		delete(m, key)
+		reject(m)
+	}
+	for key, value := range map[string]string{"path": "file.py", "source": "secret", "task": "ts-source-patch", "factory": "hashes.sha512", "param": "payload.obj", "input": "bytes", "algorithm": "sha1", "encoding": "base64", "language": "python"} {
+		m := maps.Clone(py)
+		m[key] = value
+		reject(m)
+	}
 	meta := sourceInput()
 	for k := range meta {
 		m := maps.Clone(meta)
@@ -272,6 +283,7 @@ func TestSourceRejectsUntrustedInputAndNonlocalProviders(t *testing.T) {
 		reject(goMeta)
 		reject(tsSourceInput("ts"))
 		reject(tsSourceInput("tsx"))
+		reject(pythonSourceInput())
 	}
 	for _, p := range []Profile{chatProfile(), messagesProfile(), {Name: "implicit", MaxCharge: 10}} {
 		g.Profile = p
@@ -280,6 +292,7 @@ func TestSourceRejectsUntrustedInputAndNonlocalProviders(t *testing.T) {
 		reject(goMeta)
 		reject(tsSourceInput("ts"))
 		reject(tsSourceInput("tsx"))
+		reject(pythonSourceInput())
 	}
 	if pending, err := g.Ledger.Pending(1); err != nil || len(pending) != 0 {
 		t.Fatal("blocked input left pending charges")
@@ -400,7 +413,7 @@ func checkSourceRejections(t *testing.T, meta map[string]string, body string, ex
 }
 
 func TestSourceNeverFollowsRedirects(t *testing.T) {
-	for _, meta := range []map[string]string{sourceInput(), goSourceInput(), tsSourceInput("ts"), tsSourceInput("tsx")} {
+	for _, meta := range []map[string]string{sourceInput(), goSourceInput(), tsSourceInput("ts"), tsSourceInput("tsx"), pythonSourceInput()} {
 		name := strings.TrimSuffix(meta["task"]+"/"+meta["language"], "/")
 		t.Run(name, func(t *testing.T) { checkSourceRedirect(t, meta) })
 	}
@@ -469,4 +482,40 @@ func checkSourceCache(t *testing.T, meta map[string]string, body, wrong string) 
 			t.Fatal("corrupt cache returned a program or caused a second call")
 		}
 	}
+}
+
+func pythonSourceInput() map[string]string {
+	return map[string]string{
+		"task": "python-source-patch", "factory": "hashes.sha256", "param": "payload",
+		"algorithm": "sha256", "encoding": "hex", "input": "memoryview",
+	}
+}
+
+func TestPythonSourceWire(t *testing.T) {
+	for _, algo := range []string{"sha256", "sha384", "sha512"} {
+		for _, factory := range []string{"hashes." + algo, "make_digest"} {
+			meta := pythonSourceInput()
+			meta["algorithm"], meta["factory"] = algo, factory
+			other := maps.Clone(meta)
+			other["param"] = "message"
+			checkSourceWire(t, meta, other, pythonSourceInstruction, "state = "+factory+"(payload)\nreturn state.hexdigest()")
+		}
+	}
+}
+
+func TestPythonSourceRejections(t *testing.T) {
+	const body = "state = hashes.sha256(payload)\nreturn state.hexdigest()"
+	wrong := strings.Replace(body, "payload", "payload.obj", 1)
+	checkSourceCache(t, pythonSourceInput(), body, wrong)
+	checkSourceRejections(t, pythonSourceInput(), body, []rejectedSource{
+		{"backing", sourceReply(wrong), "", nil},
+		{"algorithm", sourceReply(strings.Replace(body, "sha256", "sha512", 1)), "", nil},
+		{"import", sourceReply("import os\n" + body), "", nil},
+		{"parameter", sourceReply(strings.Replace(body, "payload", "other", 1)), "", nil},
+		{"global", sourceReply("global state\n" + body), "", nil},
+		{"tab", sourceReply("\t" + body), "", nil},
+		{"typed program", sourceReply("VIEW|SHA256|HEX"), "", nil},
+		{"other language", sourceReply(tsSourceBody), "", nil},
+		{"metadata", strings.Replace(sourceReply(body), "{", `{"filename":"file.py",`, 1), "", nil},
+	})
 }

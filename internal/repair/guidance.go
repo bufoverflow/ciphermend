@@ -77,7 +77,9 @@ func Recommend(p Candidate, report inventory.Report, modelState, note string) Gu
 			g.ModelRole = "proposed a validated digest operation sequence"
 		} else if p.SourcePatch() && modelState == "source_accepted" {
 			g.ModelRole = "wrote the JavaScript function body for this repository"
-			if p.Goal.TypeScriptSource() {
+			if p.Goal.PythonSource() {
+				g.ModelRole = "wrote the Python function body for this repository"
+			} else if p.Goal.TypeScriptSource() {
 				g.ModelRole = "wrote the " + p.Goal.TSLanguage() + " Web Crypto statements for this repository"
 			}
 		}

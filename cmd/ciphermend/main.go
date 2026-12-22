@@ -159,7 +159,7 @@ func local(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, 
 		if err != nil {
 			return err
 		}
-		if validate && c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile {
+		if validate && c.Validation.Profile != "auto" && c.Validation.Profile != worker.Profile && c.Validation.Profile != worker.JSProfile && c.Validation.Profile != worker.PythonProfile {
 			return errors.New("validation profile unavailable")
 		}
 	}

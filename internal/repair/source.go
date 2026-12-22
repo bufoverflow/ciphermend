@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	JSSourcePatch = "js-source-patch"
-	TSSourcePatch = "ts-source-patch"
-	GoSourcePatch = "go-source-patch"
+	PythonSourcePatch = "python-source-patch"
+	JSSourcePatch     = "js-source-patch"
+	TSSourcePatch     = "ts-source-patch"
+	GoSourcePatch     = "go-source-patch"
 )
 
 var (
@@ -54,7 +55,7 @@ func sourceTarget(decls []js.Statement, factory, export string) js.Statement {
 }
 
 func (p Candidate) SourcePatch() bool {
-	return p.Goal != nil && (p.Goal.Kind == JSSourcePatch || p.Goal.Kind == GoSourcePatch || p.Goal.TypeScriptSource())
+	return p.Goal != nil && (p.Goal.Kind == JSSourcePatch || p.Goal.Kind == GoSourcePatch || p.Goal.TypeScriptSource() || p.Goal.PythonSource())
 }
 
 // ModelMetadata exposes only checked identifiers, contract fields and, for
@@ -64,7 +65,16 @@ func (p Candidate) ModelMetadata() map[string]string {
 		return nil
 	}
 	meta := p.Goal.Metadata()
-	if p.Goal.TypeScriptSource() {
+	if p.Goal.PythonSource() {
+		s := p.pySite
+		if s == nil || !p.Goal.valid() || *p.Goal != s.goal || p.Private || p.Finding.Scope != "integration" ||
+			p.Finding.Path != p.Goal.Path || p.Runtime != "python" || p.TypeScript || p.Files != nil ||
+			p.TestPath != pythonTestPath(p.Goal.Path) || p.Regression != "TestDigestContract" {
+			return nil
+		}
+		meta["task"], meta["input"] = PythonSourcePatch, "memoryview"
+		meta["factory"], meta["param"] = s.factory, s.param
+	} else if p.Goal.TypeScriptSource() {
 		s := p.tsSite
 		if s == nil || !p.Goal.valid() || *p.Goal != s.goal {
 			return nil
@@ -92,6 +102,9 @@ func (p Candidate) ModelMetadata() map[string]string {
 // module. The second result is a summary for the independent contract check,
 // never the source of the implementation.
 func (p Candidate) WithSource(body string) (Candidate, string, error) {
+	if p.Goal.PythonSource() {
+		return p.withPythonSource(body)
+	}
 	if p.Goal.TypeScriptSource() {
 		return p.withTSSource(body)
 	}

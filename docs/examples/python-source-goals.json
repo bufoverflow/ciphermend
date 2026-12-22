@@ -1,0 +1,11 @@
+[
+  {
+    "kind": "python-source-patch",
+    "path": "fingerprint.py",
+    "original_sha256": "e7857f6c7b253fae4966f1be5b6fee380be1427b05d9d69e99e31e7a2bd2120e",
+    "export": "fingerprint",
+    "algorithm": "sha256",
+    "encoding": "hex",
+    "require_model": true
+  }
+]

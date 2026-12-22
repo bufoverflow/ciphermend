@@ -4,7 +4,7 @@ Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance.
 
 Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
 
-**Status** · [Ciphermend v2 pilot for GitHub.com](docs/v2-status.md). Go, [JavaScript](docs/javascript.md) and [TypeScript including TSX](docs/typescript.md) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
+**Status** · [Ciphermend v2 pilot for GitHub.com](docs/v2-status.md). Go, [JavaScript](docs/javascript.md), [TypeScript including TSX](docs/typescript.md) and [Python](docs/model.md#repository-specific-python-source-edits) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
 
 [Native inventory](docs/native-inventory.md) · [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Signed registry](docs/registry.md) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
 
@@ -35,6 +35,18 @@ For [repository-specific JavaScript source edits](docs/model.md#repository-speci
 For [TypeScript and TSX Web Crypto edits](docs/model.md#repository-specific-typescript-and-tsx-source-edits), use the [`ts-source-patch` goals](docs/examples/ts-source-goals.json). The model writes the digest statements inside a pinned function that mistakenly hashes an entire backing buffer. Ciphermend preserves the types, encoding and JSX, then checks the edited function and independent regression in both Node.js and Chromium.
 
 For [repository-specific Go source edits](docs/model.md#repository-specific-go-source-edits), use [`go-source-patch`](docs/examples/go-source-goal.json). The model writes a Go body with the approved import aliases and parameter names. The controller owns the unused import removal and regression test. The first supported case restores a raw HMAC-SHA-256 tag from an API returning hexadecimal text. The core-library PR stays in draft until independent signed checks cover the exact patch.
+
+## Try Python locally
+
+Use a trusted system CPython 3.9+ interpreter for [import-aware inventory](docs/python-inventory.md). Preview a [repository-specific Python repair](docs/model.md#repository-specific-python-source-edits) with the operator's pinned goal.
+
+```sh
+go run ./cmd/ciphermend scan -root examples/python \
+  -config examples/python/.github/ciphermend.yml \
+  -goals docs/examples/python-source-goals.json
+```
+
+Look for a `hashlib.sha256` use in `fingerprint.py` and a `needs-review` proposal. The controller requires a private repository and a local model to generate this edit. It checks that only the selected contiguous bytes of a `memoryview` are hashed and supplies an independent `unittest` regression.
 
 ## Try TypeScript and TSX locally
 
@@ -119,7 +131,7 @@ The first scan is local. The second sends selected public Go module and npm pack
 | Dependencies | Go requirements, npm package-lock v2/v3, selected Python manifest and lockfile pins and selected Cargo, Maven, NuGet, RubyGems and Composer declarations. A declared Go minimum may differ from the selected version. |
 | Automatic upgrades | Direct requirements in a root Go module or standalone npm project. Compatible same-major target, verified graphs and tests. Matching advisories share a single change. |
 | Source changes | A trusted operator recipe can supply a Go, JavaScript or TypeScript implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
-| Resource effects | Three Linux/amd64 samples per side measure wall time, CPU, peak memory and bytes. Go measures cold builds with cgo off. JavaScript measures offline setup, syntax checks and installed size. TypeScript adds compiler checks. Runtime traffic and persistent storage require separate evidence. |
+| Resource effects | Three Linux/amd64 samples per side measure wall time, CPU, peak memory and bytes. Go measures cold builds with cgo off. JavaScript measures offline setup, syntax checks and installed size. TypeScript adds compiler checks. Python measures bytecode compilation, compiled size and synthetic digest operations. Runtime traffic and persistent storage require separate evidence. |
 
 The Go advisory allowlist currently covers `golang.org/x/crypto`, `filippo.io/edwards25519`, `github.com/cloudflare/circl`, `github.com/golang-jwt/jwt/v4`, `github.com/golang-jwt/jwt/v5` and `github.com/ProtonMail/go-crypto`. The report lists exclusions, unsupported files and parsing failures. An empty findings list cannot establish that a project is secure.
 
@@ -199,7 +211,7 @@ make scan ROOT=examples/typescript
 make cbom ROOT=examples/javascript > cbom.json
 ```
 
-`make check` verifies modules and formatting, runs vet and race tests, and scans all five examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
+`make check` verifies modules and formatting, runs vet and race tests, and scans all six examples. The standard tests use local GitHub, model, OSV, and Actions test doubles. For the optional Docker tests, preload the pinned Go image above, [preload the Python image](internal/worker/README.md#run-the-local-checks) and build the [JavaScript and TypeScript image](internal/worker/README.md#run-the-local-checks). The last two commands create a local image for a historical two-advisory fixture and exercise a real Go upgrade without publishing an image.
 
 ```sh
 image=$(sh docs/examples/build-js.sh)

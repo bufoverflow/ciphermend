@@ -108,6 +108,10 @@ func TestActionsParity(t *testing.T) {
 		src, j := jsFixture()
 		actionsParity(t, src, j, jsSimulated)
 	})
+	t.Run("Python", func(t *testing.T) {
+		src, j := pythonFixture()
+		actionsParity(t, src, j, pythonSimulated)
+	})
 }
 
 func actionsParity(t *testing.T, src snapshot, j Job, run executor) {
@@ -124,7 +128,9 @@ func actionsParity(t *testing.T, src snapshot, j Job, run executor) {
 		"GITHUB_SHA":                     j.SourceSHA, "GITHUB_REPOSITORY_ID": "42",
 	}
 	imageKey := "CIPHERMEND_IMAGE"
-	if j.Runtime != "" {
+	if j.Runtime == "python" {
+		imageKey = "CIPHERMEND_PYTHON_IMAGE"
+	} else if j.Runtime != "" {
 		imageKey = "CIPHERMEND_JS_IMAGE"
 	}
 	env[imageKey] = j.Image

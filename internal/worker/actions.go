@@ -108,7 +108,9 @@ func actions(ctx context.Context, c *http.Client, env func(string) string, run e
 	}
 	j := session.Job
 	image := env("CIPHERMEND_IMAGE")
-	if j.Runtime != "" {
+	if j.Runtime == "python" {
+		image = env("CIPHERMEND_PYTHON_IMAGE")
+	} else if j.Runtime != "" {
 		image = env("CIPHERMEND_JS_IMAGE")
 	}
 	if !j.valid() || j.ID != id || j.SourceSHA != env("GITHUB_SHA") || strconv.FormatInt(j.RepoID, 10) != env("GITHUB_REPOSITORY_ID") || j.Image != image {
