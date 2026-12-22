@@ -12,7 +12,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"strings"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -139,30 +138,4 @@ func resolveGraph(raw []byte, main, name string, req map[string]Dependency) (map
 	return result, true
 }
 
-var (
-	npmName = regexp.MustCompile(`^(?:@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$`)
-	pin     = regexp.MustCompile(`^([a-zA-Z0-9._-]+)\s*==\s*([0-9][a-zA-Z0-9.+_-]*)$`)
-)
-
-func (r *Report) requirements(name string, data []byte) {
-	unsupported := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if len(r.Dependencies) >= maxEntries {
-			break
-		}
-		line, _, _ = strings.Cut(line, "#")
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		m := pin.FindStringSubmatch(line)
-		if m == nil {
-			unsupported = true
-			continue
-		}
-		r.Dependencies = append(r.Dependencies, Dependency{Path: name, Ecosystem: "PyPI", Name: m[1], Version: m[2], Requirement: m[2], Direct: true})
-	}
-	if unsupported {
-		r.Gaps = append(r.Gaps, name+": only exact unconditional Python pins supported")
-	}
-}
+var npmName = regexp.MustCompile(`^(?:@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$`)

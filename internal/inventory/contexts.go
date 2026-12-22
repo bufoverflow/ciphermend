@@ -147,7 +147,7 @@ func (g *callIndex) finish(ctx context.Context, r *Report) error {
 	if len(r.Uses) == 0 {
 		return ctx.Err()
 	}
-	r.Gaps = append(r.Gaps, "Context graphs cover direct calls to same-package Go functions and same-file JavaScript or TypeScript functions. Method dispatch, dynamic calls, other languages and runtime reachability are unresolved.")
+	r.Gaps = append(r.Gaps, "Context graphs cover direct calls to same-package Go functions and same-file JavaScript, TypeScript or Python functions. Method dispatch, dynamic calls, other languages and runtime reachability are unresolved.")
 	callers := make(map[string][]string)
 	for _, e := range g.calls {
 		target := e.Callee

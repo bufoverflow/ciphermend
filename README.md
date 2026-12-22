@@ -114,8 +114,9 @@ The first scan is local. The second sends selected public Go module and npm pack
 | Go source | Direct package calls, selected algorithm identities and consumers, including import aliases. Dynamic dispatch and runtime reachability remain unknown. |
 | JavaScript | Syntax trees for Node.js, Web Crypto and selected CryptoJS calls. Includes static aliases, destructuring, algorithm objects and inline HTML scripts. |
 | TypeScript and TSX | Syntax-aware scanning of `.ts`, `.tsx`, `.mts` and `.cts` with original source locations, including calls inside JSX expressions and handlers. |
-| Python, C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
-| Dependencies | Go requirements, npm package-lock v2/v3, unconditional Python requirements pins and selected Cargo, Maven, NuGet, RubyGems and Composer declarations. A declared Go minimum may differ from the selected version. |
+| [Python](docs/python-inventory.md) | Import-aware AST analysis of `.py` and `.pyw` with same-file callers. Requires a trusted system CPython 3.9+ interpreter. |
+| C and C++ | Selected calls and literal algorithms by lexical matching. These are inventory hints. |
+| Dependencies | Go requirements, npm package-lock v2/v3, selected Python manifest and lockfile pins and selected Cargo, Maven, NuGet, RubyGems and Composer declarations. A declared Go minimum may differ from the selected version. |
 | Automatic upgrades | Direct requirements in a root Go module or standalone npm project. Compatible same-major target, verified graphs and tests. Matching advisories share a single change. |
 | Source changes | A trusted operator recipe can supply a Go, JavaScript or TypeScript implementation repair, usage change, or workaround. Its source digest must match exactly. A new named regression must distinguish baseline and candidate. |
 | Resource effects | Three Linux/amd64 samples per side measure wall time, CPU, peak memory and bytes. Go measures cold builds with cgo off. JavaScript measures offline setup, syntax checks and installed size. TypeScript adds compiler checks. Runtime traffic and persistent storage require separate evidence. |

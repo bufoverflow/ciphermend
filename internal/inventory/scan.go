@@ -62,6 +62,8 @@ type Coverage struct {
 	// Count runtime TS sources even when parsing fails. Repairs still require
 	// TypeScript checks for these repositories.
 	TypeScript int `json:"typescript,omitempty"`
+	// Also count runtime Python even when parsing fails, excluding stubs.
+	Python int `json:"python,omitempty"`
 }
 
 type Use struct {
@@ -162,6 +164,7 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 	defer dir.Close()
 	r.graph = newCallIndex()
 	cache := opts.Cache.begin(opts.Full)
+	defer cache.close()
 	count, size := 0, 0
 	// WalkDir visits package-lock.json before package.json in the same directory.
 	locked := make(map[string]bool)
@@ -194,10 +197,15 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 		}
 		kind := strings.ToLower(path.Ext(name))
 		switch entry.Name() {
-		case "go.mod", "package.json", "package-lock.json", "requirements.txt", "Cargo.lock", "pom.xml", "packages.lock.json", "Gemfile.lock", "composer.lock":
+		case "go.mod", "package.json", "package-lock.json", "requirements.txt", "requirements.in", "pyproject.toml", "poetry.lock", "uv.lock", "pylock.toml", "Pipfile", "Pipfile.lock", "Cargo.lock", "pom.xml", "packages.lock.json", "Gemfile.lock", "composer.lock":
 			kind = entry.Name()
 		default:
+			base := entry.Name()
+			if (strings.HasPrefix(base, "requirements-") || strings.HasPrefix(base, "requirements_") || path.Base(path.Dir(name)) == "requirements") && (kind == ".txt" || kind == ".in") {
+				kind = "requirements.txt"
+			}
 			switch kind {
+			case "requirements.txt":
 			case ".ts", ".tsx", ".mts", ".cts":
 				if strings.HasSuffix(strings.ToLower(name), ".d"+kind) {
 					r.Coverage.Excluded++
@@ -205,7 +213,13 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 					return nil
 				}
 				r.Coverage.TypeScript++
-			case ".go", ".js", ".cjs", ".mjs", ".jsx", ".html", ".htm", ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
+			case ".py", ".pyw":
+				r.Coverage.Python++
+			case ".pyi":
+				r.Coverage.Excluded++
+				r.Gaps = append(r.Gaps, "Python declaration stubs excluded from runtime inventory.")
+				return nil
+			case ".go", ".js", ".cjs", ".mjs", ".jsx", ".html", ".htm", ".c", ".h", ".cpp", ".cc", ".hpp":
 			default:
 				if portableSuffix(kind) {
 					break
@@ -230,8 +244,8 @@ func Scan(ctx context.Context, root string, opts Options) (Report, error) {
 				locked[path.Dir(name)] = err == nil
 			case "package.json":
 				err = r.npmManifest(name, data, locked[path.Dir(name)])
-			case "requirements.txt":
-				r.requirements(name, data)
+			case "requirements.txt", "requirements.in", "pyproject.toml", "poetry.lock", "uv.lock", "pylock.toml", "Pipfile", "Pipfile.lock":
+				err = r.pythonManifest(name, kind, data)
 			case "Cargo.lock", "pom.xml", "packages.lock.json", "Gemfile.lock", "composer.lock":
 				err = r.extraManifest(name, kind, data)
 			default:

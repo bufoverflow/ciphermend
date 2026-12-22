@@ -6,7 +6,7 @@ Use `ciphermend scan -root PATH` to inspect `inventory.dependencies`, `inventory
 | --- | --- | --- |
 | Go | `go.mod` | Requirements, replacement and exclusion constraints. A compatible isolated module graph can provide resolution evidence. |
 | npm | `package.json`, `package-lock.json` | Declarations and supported lockfile entries. See [JavaScript coverage](javascript.md) for automatic repair limits. |
-| PyPI | `requirements.txt` | Exact, unconditional `==` pins. |
+| PyPI | `requirements.txt`, `requirements.in`, `requirements-*.txt` and related files, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `uv.lock`, `poetry.lock`, `pylock.toml` | [Selected exact pins](python-inventory.md#dependency-declarations), including optional and development groups. No environment resolution. |
 | Cargo | `Cargo.lock` | Generated `[[package]]` records with literal names and versions, including workspace packages. Supports version 3 and 4 headers or no header. |
 | Maven | `pom.xml` | Direct project dependencies with literal group, artifact and version. Skips inherited versions, properties, dependency management, plugins and profiles. |
 | NuGet | `packages.lock.json` | Format 1 or 2. Reads each target framework in sorted order. Includes direct, transitive and centrally transitive package entries with an exact `resolved` value. Skips project references. |

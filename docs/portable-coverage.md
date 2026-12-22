@@ -1,6 +1,6 @@
 # Source and configuration coverage
 
-Ciphermend examines 79 source, configuration and material suffixes. A completed scan means the adapter ran. It leaves runtime reachability, deployment, security intent and key lifecycle for separate verification. The repository scope still controls which files are read.
+Ciphermend examines 80 source, configuration and material suffixes. A completed scan means the adapter ran. It leaves runtime reachability, deployment, security intent and key lifecycle for separate verification. The repository scope still controls which files are read.
 
 ## Existing adapters
 
@@ -9,7 +9,7 @@ Ciphermend examines 79 source, configuration and material suffixes. A completed 
 | `.go` | Imported package calls and selected algorithms |
 | `.js .cjs .mjs .jsx .html .htm` | JavaScript syntax and supported inline browser scripts |
 | `.ts .tsx .mts .cts` | TypeScript, including TSX. Declaration files are excluded. |
-| `.py` | Selected Python API names |
+| `.py .pyw` | [Python syntax trees](python-inventory.md), static imports, aliases and selected algorithms. Declaration stubs are excluded. |
 | `.c .h .cpp .cc .hpp` | Selected OpenSSL API names |
 
 ## Additional lexical adapters

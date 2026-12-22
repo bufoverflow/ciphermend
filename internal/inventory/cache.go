@@ -23,6 +23,13 @@ type scanCache struct {
 	epoch        uint64
 	old, next    map[string]sourceFacts
 	bytes, items int
+	python       *pythonParser
+}
+
+func (sc *scanCache) close() {
+	if sc.python != nil {
+		sc.python.close()
+	}
 }
 
 func (c *SourceCache) begin(full bool) scanCache {
@@ -65,7 +72,12 @@ func (r *Report) source(ctx context.Context, name, kind string, data []byte, sc 
 			err = local.typescript(ctx, name, data, kind == ".tsx")
 		case ".html", ".htm":
 			err = local.htmlSource(ctx, name, data)
-		case ".py", ".c", ".h", ".cpp", ".cc", ".hpp":
+		case ".py", ".pyw":
+			if sc.python == nil {
+				sc.python = startPython(ctx)
+			}
+			err = local.pythonSource(sc.python, name, data)
+		case ".c", ".h", ".cpp", ".cc", ".hpp":
 			local.otherSource(name, kind, data)
 		default:
 			err = local.portableSource(name, kind, data)
