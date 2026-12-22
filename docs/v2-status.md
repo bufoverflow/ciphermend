@@ -1,4 +1,6 @@
-# Ciphermend v2 pilot readiness
+# Ciphermend v2 research preview
+
+This source release is for evaluation. Start with the [local example](../README.md#try-the-preview) or [scheduled inventory](native-inventory.md). The GitHub App requires an operator. Keep repair publication disabled during initial evaluation. A production advisory registry, hosted controller, model weights and deployment credentials are outside this distribution.
 
 The [specification](ciphermend-v2.md) defines the target. This table maps the ten feature commits to working paths and the evidence still needed for deployment. Reproduce local checks with `go mod verify` and `make fmt-check vet test-race`. See [worker setup](../internal/worker/README.md) for the additional image-dependent integration tests.
 

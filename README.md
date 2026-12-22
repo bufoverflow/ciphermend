@@ -1,12 +1,26 @@
 # Ciphermend
 
+**Research preview** · [Apache-2.0](LICENSE) · [Preview scope and rollout criteria](docs/v2-status.md)
+
 Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance. It inventories crypto APIs, matches published advisories, and prepares pull requests with tests, build measurements and release notes.
 
 Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
 
-**Status** · [Ciphermend v2 pilot for GitHub.com](docs/v2-status.md). Go, [JavaScript](docs/javascript.md), [TypeScript including TSX](docs/typescript.md) and [Python](docs/model.md#repository-specific-python-source-edits) support tested repairs. The CLI works without a GitHub installation, a model key, or a running service.
+Start with inventory on a test repository. Automated repairs cover selected Go, [JavaScript](docs/javascript.md), [TypeScript including TSX](docs/typescript.md) and [Python](docs/model.md#repository-specific-python-source-edits) cases. Review coverage gaps and validate changes in your own environment before enabling writes. This preview is intended for evaluation.
 
 [Native inventory](docs/native-inventory.md) · [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Signed registry](docs/registry.md) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
+
+## Try the preview
+
+From the source directory, use Go 1.25 or later. The first build downloads Go dependencies. This example needs no GitHub installation, model credentials, Docker or running service.
+
+```sh
+go run ./cmd/ciphermend scan -root examples/generation -goals docs/examples/goals.json -config examples/generation/.github/ciphermend.yml
+```
+
+Inspect `inventory.uses` and `inventory.gaps` in the JSON. The example plans a fix for a checksum that includes bytes outside the selected view. It leaves the checkout unchanged. To scan your own project, run `go run ./cmd/ciphermend scan -root /path/to/checkout`. Treat the output as repository data.
+
+For scheduled scans without repair PRs, use [GitHub Actions inventory](docs/native-inventory.md). Model-assisted edits require a separately configured controller, a private test repository and reviewed, source-pinned goals.
 
 ## Check onboarding locally
 
@@ -140,7 +154,7 @@ The Go advisory allowlist currently covers `golang.org/x/crypto`, `filippo.io/ed
 1. Follow the [GitHub setup guide](docs/github.md) to register Ciphermend and grant access to selected repositories. Use a private test repository first.
 2. Copy [the repository example](docs/examples/ciphermend.yml) to `.github/ciphermend.yml` on the adopting repository’s default branch. Review the [schema](docs/schemas/ciphermend.schema.json).
 3. Configure [operator settings](docs/examples/controller.json) outside the checkout. Enter the App ID and a separate grant for each repository ID, installation ID and full name. Provision `CIPHERMEND_WEBHOOK_SECRET` and the repository token named in `api_token_env` through your secret manager. Use unique secrets of at least 24 bytes.
-4. Preload approved validator images on a dedicated Docker host. Set `image` for [Go](docs/examples/build-proxy.sh) and `js_image` for [JavaScript](docs/javascript.md) and [TypeScript](docs/typescript.md). For GitHub Actions, set up the [pinned reusable workflow and caller](docs/github.md#3-install-the-actions-caller-if-needed).
+4. Preload approved validator images on a dedicated Docker host. Set `image` for [Go](docs/examples/build-proxy.sh), `js_image` for [JavaScript](docs/javascript.md) and [TypeScript](docs/typescript.md), and `python_image` for [Python](internal/worker/README.md#python-checks). For GitHub Actions, set up the [pinned reusable workflow and caller](docs/github.md#3-install-the-actions-caller-if-needed).
 5. Run a single controller with a durable private directory and an HTTPS reverse proxy. The example uses loopback HTTP between proxy and service.
 
 ```sh
@@ -198,7 +212,11 @@ Use `Authorization: Bearer <repository token>` over HTTPS. Protect the administr
 
 This release uses a single writer and a local bbolt database. Configure [state encryption and backup checks](docs/state-encryption.md) before the first deployment. Stop the service before copying the database or using `reconcile` with a verified provider receipt. Retain budget history across restarts. Delivery and operation records grow over time. A restart invalidates outstanding worker sessions and queues a fresh review. Set `"paused": true` in controller settings and restart to [pause automation](docs/github.md#pause-and-recover).
 
-The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers Go, JavaScript and TypeScript. Other language adapters inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes and supports [opt-in draft release PRs](docs/github.md#opt-in-post-merge-preparation) for compatible libraries. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+The [developer specification](docs/ciphermend-v2.md) describes a broader target. Automated validation covers selected Go, JavaScript, TypeScript and Python repairs. The Python worker supports standard-library projects and `unittest` with a restricted contiguous byte-view digest contract. Other language adapters provide inventory only. Ciphermend handles published guidance and functional conformance. It does not discover cryptographic breaks, design new primitives, rewrite arbitrary libraries or run production migrations. Release preparation produces PR notes and supports [opt-in draft release PRs](docs/github.md#opt-in-post-merge-preparation) for compatible libraries. Production rollout still requires real App credentials, a reachable controller, and a pilot against the target repositories.
+
+## License
+
+Ciphermend is licensed under the [Apache License, Version 2.0](LICENSE). The research preview label describes project maturity. Dependencies, container images and model weights have their own licenses.
 
 ## Development
 
