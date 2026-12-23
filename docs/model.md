@@ -1,5 +1,7 @@
 # Model review and billing
 
+For the self-service GitHub Actions workflow, see [provider keys, budget ceilings and state](quickstart.md). The controller instructions below cover operator-managed profiles.
+
 Use `offline` as both the installation grant's `profile` and the repository's
 `model.profile` to run without a provider. Keep `budget.monthly_usd` at
 `'0.00'` to prohibit paid requests. The local `scan` and `validate` commands

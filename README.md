@@ -2,13 +2,19 @@
 
 **Research preview** · [Apache-2.0](LICENSE) · [Preview scope and rollout criteria](docs/v2-status.md)
 
-Ciphermend is a self-hosted GitHub App and Go CLI for cryptographic maintenance. It inventories crypto APIs, matches published advisories, and prepares pull requests with tests, build measurements and release notes.
+Ciphermend runs on GitHub Actions or as a self-hosted GitHub App. It inventories crypto APIs, matches published advisories, and prepares pull requests with tests, build measurements and release notes.
 
 Each pull request identifies **integration** work, such as a dependency update or workaround, or **core-library** work that changes a cryptographic library itself. Ciphermend never merges a PR, bypasses branch rules, creates a tag, or publishes a release.
 
 Start with inventory on a test repository. Automated repairs cover selected Go, [JavaScript](docs/javascript.md), [TypeScript including TSX](docs/typescript.md) and [Python](docs/model.md#repository-specific-python-source-edits) cases. Review coverage gaps and validate changes in your own environment before enabling writes. This preview is intended for evaluation.
 
 [Native inventory](docs/native-inventory.md) · [Install the App](docs/github.md) · [Configure a repository](docs/examples/ciphermend.yml) · [Signed registry](docs/registry.md) · [Model budgets](docs/model.md) · [Workers](internal/worker/README.md) · [Target design](docs/ciphermend-v2.md) · [Agent skill](skills/ciphermend/SKILL.md)
+
+## Get pull requests on GitHub
+
+[Install Ciphermend PRs](docs/quickstart.md) in a test repository. The installer writes a repository policy and a pinned weekly workflow. Add a checkpoint secret, configure your provider key and monthly model budget, then start the first run from Actions. No always-on service is required.
+
+Choose OpenAI, Anthropic, local Qwen on the runner or offline checks. The workflow covers selected advisory upgrades and private Node.js digest repairs. It keeps inferred changes in draft for a maintainer to review. Use the GitHub App for the broader set of operator-approved migrations.
 
 ## Try the preview
 
@@ -20,7 +26,7 @@ go run ./cmd/ciphermend scan -root examples/generation -goals docs/examples/goal
 
 Inspect `inventory.uses` and `inventory.gaps` in the JSON. The example plans a fix for a checksum that includes bytes outside the selected view. It leaves the checkout unchanged. To scan your own project, run `go run ./cmd/ciphermend scan -root /path/to/checkout`. Treat the output as repository data.
 
-For scheduled scans without repair PRs, use [GitHub Actions inventory](docs/native-inventory.md). Model-assisted edits require a separately configured controller, a private test repository and reviewed, source-pinned goals.
+For scheduled scans without repair PRs, use [GitHub Actions inventory](docs/native-inventory.md). Model-authored source edits require a separately configured controller, a private test repository and reviewed, source-pinned goals.
 
 ## Check onboarding locally
 
@@ -28,7 +34,7 @@ Copy the [updates example](docs/examples/ciphermend-updates.yml) to `.github/cip
 
 ## Enable Ciphermend for a company
 
-Each company controls its GitHub installation, provider credentials and the maximum monthly model spend for each repository. Repository owners choose the schedule and a budget within that ceiling. The pilot uses operator-managed enrollment and a persistent controller database. [Set up a company and preview a migration](docs/signature-migrations.md).
+Each company controls its GitHub installation, provider credentials and the maximum monthly model spend for each repository. Repository owners choose the schedule and a budget within that ceiling. Use [self-service Actions](docs/quickstart.md) per repository or [set up a company controller and preview a migration](docs/signature-migrations.md).
 
 Every generated PR includes a **Compute & Storage Impact Diff**. The first signature recipe prepares a Node.js verifier that requires both ES256 and SLH-DSA on new artifacts and keeps legacy readers available. [See an example draft held by a 512-byte column and an 8 KiB header limit](docs/examples/signature-impact.md).
 

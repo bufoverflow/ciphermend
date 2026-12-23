@@ -31,6 +31,8 @@ import (
 )
 
 const usage = `ciphermend <command> [flags]
+  init       generate repository policy and a pinned GitHub Actions workflow
+  review     run the trusted GitHub Actions review job
   verify-backup   check a stopped controller snapshot without modifying it
   doctor     check local configuration and scan coverage without publishing
   scan       inventory a local checkout and plan reviewed repairs
@@ -55,6 +57,16 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
+	case "init":
+		return initReview(fs, args[1:], out)
+	case "review":
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("review takes no arguments")
+		}
+		return controller.ReviewActions(ctx, out)
 	case "verify-backup":
 		return verifyBackup(fs, args[1:], out)
 	case "doctor":

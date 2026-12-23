@@ -1,6 +1,6 @@
 # Run inventory on GitHub.com
 
-The [reusable workflow](../.github/workflows/inventory.yml) scans the default branch, maintains one issue named **Ciphermend inventory** and optionally submits public advisory matches to code scanning. It needs neither a controller nor an App or model credential. It creates no repair branches or pull requests. Use [the controller](github.md) for validation, fixes and model budgets.
+The [reusable workflow](../.github/workflows/inventory.yml) scans the default branch, maintains one issue named **Ciphermend inventory** and optionally submits public advisory matches to code scanning. It needs neither a controller nor an App or model credential. It creates no repair branches or pull requests. For validation, fixes and model budgets use [Ciphermend PRs](quickstart.md) or [the controller](github.md).
 
 ## Install
 

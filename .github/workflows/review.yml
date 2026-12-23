@@ -1,0 +1,107 @@
+name: Ciphermend repository review
+on:
+  workflow_call:
+    inputs:
+      provider:
+        type: string
+        required: true
+      monthly-usd:
+        type: string
+        required: true
+      initialize:
+        type: boolean
+        default: false
+      osv:
+        type: boolean
+        default: false
+    secrets:
+      CIPHERMEND_REVIEW_KEY:
+        required: true
+      OPENAI_API_KEY:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+
+permissions: {}
+concurrency:
+  group: ciphermend-review-${{ github.repository_id }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: write
+    steps:
+      - name: Require a trusted operator revision
+        env:
+          OPERATOR: ${{ job.workflow_repository }}
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          [[ "$OPERATOR" == bufoverflow/ciphermend && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+      - name: Fetch only the called workflow's trusted source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build the pinned operator
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/ciphermend" ./cmd/ciphermend
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833
+        with:
+          set-host: true
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - name: Prepare offline validation
+        id: validator
+        env:
+          WITH_OSV: ${{ inputs.osv }}
+        run: |
+          set -euo pipefail
+          if [[ "$WITH_OSV" == true ]]; then
+            docker pull --platform linux/amd64 docker.io/library/golang@sha256:c268a04d59aea0b180ed9946a658cfab9e7b3391dc90eed6e4969ccff98c851f
+          fi
+          image=$(sh docs/examples/build-js.sh)
+          [[ "$image" =~ ^localhost/ciphermend-js@sha256:[a-f0-9]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Start verified network-isolated Qwen
+        if: inputs.provider == 'runner-qwen'
+        run: bash tools/start-runner-model.sh
+      - name: Review the exact default branch revision and maintain PRs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CIPHERMEND_REVIEW_KEY: ${{ secrets.CIPHERMEND_REVIEW_KEY }}
+          CIPHERMEND_MODEL_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || inputs.provider == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
+          CIPHERMEND_PROVIDER: ${{ inputs.provider }}
+          CIPHERMEND_MONTHLY_USD: ${{ inputs.monthly-usd }}
+          CIPHERMEND_INITIALIZE: ${{ inputs.initialize }}
+          CIPHERMEND_OSV: ${{ inputs.osv }}
+          CIPHERMEND_JS_IMAGE: ${{ steps.validator.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export CIPHERMEND_DOCKER_HOST="$DOCKER_HOST"
+          if [[ "$CIPHERMEND_PROVIDER" == runner-qwen ]]; then
+            CIPHERMEND_MODEL_KEY=$(openssl rand -hex 32)
+            export CIPHERMEND_MODEL_KEY
+          fi
+          "$RUNNER_TEMP/ciphermend" review | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stop local inference
+        if: always() && inputs.provider == 'runner-qwen'
+        run: docker rm -f ciphermend-inference || true

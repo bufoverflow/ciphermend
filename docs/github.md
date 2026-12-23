@@ -1,5 +1,7 @@
 # Connect Ciphermend to GitHub.com
 
+For per-repository onboarding without running a service, [install Ciphermend PRs on Actions](quickstart.md). This guide covers the persistent GitHub App.
+
 Start with one test repository that contains no sensitive data. Keep `publish` off until you verify the first review and audit the repository’s CI.
 The App reads a full source snapshot. A scope exclusion affects the scan. The validator still receives the full snapshot.
 With `publish: false`, the controller can still run validation, dispatch Actions and contact configured services.
