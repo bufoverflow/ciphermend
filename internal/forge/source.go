@@ -37,8 +37,9 @@ type entry struct {
 }
 
 type tree struct {
-	SHA   string
-	Files map[string]entry
+	parents []oid
+	SHA     string
+	Files   map[string]entry
 }
 
 func (r *Repo) reader(ctx context.Context) (*auth, error) {
@@ -132,7 +133,7 @@ func (a *auth) manifest(ctx context.Context, sha string) (*tree, error) {
 	if result.Truncated || len(result.Tree) > maxEntries {
 		return nil, ErrUnsupported
 	}
-	t := &tree{SHA: result.SHA, Files: map[string]entry{}}
+	t := &tree{parents: c.Parents, SHA: result.SHA, Files: map[string]entry{}}
 	var total int64
 	seen := map[string]bool{}
 	for _, e := range result.Tree {

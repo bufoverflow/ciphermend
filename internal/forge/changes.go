@@ -68,7 +68,7 @@ func (a *auth) recoveryBase(ctx context.Context, sha, bot string, p Proposal, pr
 			Message      string
 			Verification struct{ Verified bool }
 		}
-		Author, Committer struct{ Login, Type string }
+		Author, Committer account
 		Parents           []oid
 	}
 	if err := a.rest(ctx, "GET", "/commits/"+sha, nil, &result); err != nil {
@@ -79,14 +79,14 @@ func (a *auth) recoveryBase(ctx context.Context, sha, bot string, p Proposal, pr
 		return "", nil
 	}
 	parent := result.Parents[0].SHA
-	if result.Committer.Type == "Bot" && result.Committer.Login == bot && parent == p.BaseSHA {
+	if result.Committer.isBot(a.Repo, bot) && parent == p.BaseSHA {
 		return parent, nil
 	}
 	// For GitHub-signed commits the committer can be web-flow. Neither that
 	// signature nor a matching author alone proves who updated the branch.
 	// Require the App's exact transition from the previously recorded head.
 	if !pr.Draft || pr.Node == "" || p.ExpectedHead == "" || result.Committer.Login != "web-flow" ||
-		result.Author.Type != "Bot" || result.Author.Login != bot {
+		!result.Author.isBot(a.Repo, bot) {
 		return "", nil
 	}
 	const history = `query($input: ID!) {

@@ -31,6 +31,7 @@ func existing() pull {
 
 type github struct {
 	t                                 *testing.T
+	actions                           bool
 	pr                                pull
 	head                              string
 	race, staleBase, leaseLost        bool
@@ -90,7 +91,11 @@ func (g *github) handle(w http.ResponseWriter, r *http.Request) {
 	case "GET /commits/" + humanSHA:
 		fmt.Fprintf(w, `{"sha":%q,"committer":{"login":"human","type":"User"}}`, humanSHA)
 	case "GET /commits/" + headSHA:
-		fmt.Fprintf(w, `{"sha":%q,"committer":{"login":"crypto-check[bot]","type":"Bot"},"commit":{"message":%q,"verification":{"verified":true}},"parents":[{"sha":%q}]}`, headSHA, proposal().message(), baseSHA)
+		login, id := "crypto-check[bot]", 13
+		if g.actions {
+			login, id = "github-actions[bot]", 41898282
+		}
+		fmt.Fprintf(w, `{"sha":%q,"committer":{"login":%q,"id":%d,"type":"Bot"},"commit":{"message":%q,"verification":{"verified":true}},"parents":[{"sha":%q}]}`, headSHA, login, id, proposal().message(), baseSHA)
 	case "GET /git/trees/" + baseTree:
 		fmt.Fprintf(w, `{"sha":%q,"tree":[{"path":"go.mod","mode":"100644","type":"blob","sha":%q,"size":10}]}`, baseTree, humanSHA)
 	case "POST /git/trees":
@@ -151,7 +156,7 @@ func (g *github) handle(w http.ResponseWriter, r *http.Request) {
 			t.Error("missing PR identity")
 		}
 		g.pr.Draft = strings.Contains(q.Query, "convertPullRequestToDraft")
-		if g.pr.Draft && r.Header.Get("Scope") != `{"checks":"write","contents":"write","pull_requests":"write"}` {
+		if g.pr.Draft && !g.actions && r.Header.Get("Scope") != `{"checks":"write","contents":"write","pull_requests":"write"}` {
 			t.Error("convertPullRequestToDraft requires the scoped publication token")
 		}
 		if !g.pr.Draft {
@@ -174,6 +179,9 @@ func (g *github) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		g.created++
 		g.pr = existing()
+		if g.actions {
+			g.pr.User.Login, g.pr.User.ID = "github-actions[bot]", 41898282
+		}
 		send(g.pr)
 	case "PATCH /pulls/4":
 		var q struct{ Body string }
@@ -197,7 +205,11 @@ func (g *github) handle(w http.ResponseWriter, r *http.Request) {
 			t.Error("check must bind to original candidate")
 		}
 		g.checks = append(g.checks, q.Conclusion)
-		fmt.Fprintf(w, `{"id":87,"app":{"id":7},"name":%q,"status":"completed","head_sha":%q,"conclusion":%q}`, q.Name, headSHA, q.Conclusion)
+		appID := 7
+		if g.actions {
+			appID = 15368
+		}
+		fmt.Fprintf(w, `{"id":87,"app":{"id":%d},"name":%q,"status":"completed","head_sha":%q,"conclusion":%q}`, appID, q.Name, headSHA, q.Conclusion)
 	default:
 		t.Fatal("unexpected GitHub operation", r.Method, r.URL)
 	}

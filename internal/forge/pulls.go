@@ -139,11 +139,20 @@ type side struct {
 	Repo     struct{ ID int64 }
 }
 
+type account struct {
+	ID          int64
+	Login, Type string
+}
+
+func (u account) isBot(r *Repo, bot string) bool {
+	return u.Type == "Bot" && u.Login == bot && (r.client.actions == nil || u.ID == actionsBotID && bot == actionsBot)
+}
+
 type pull struct {
 	Number             int
 	Node               string `json:"node_id"`
 	URL                string `json:"html_url"`
-	User               struct{ Login, Type string }
+	User               account
 	Head, Base         side
 	Title, Body, State string
 	MergedAt           string `json:"merged_at"`
@@ -157,7 +166,14 @@ func (pr pull) delivery(state string) Delivery {
 	return Delivery{Number: pr.Number, URL: pr.URL, Head: pr.Head.SHA, State: state}
 }
 func (pr pull) owned(r *Repo, bot, branch string) bool {
-	return pr.User.Type == "Bot" && pr.User.Login == bot && pr.Head.Repo.ID == r.id && pr.Base.Repo.ID == r.id &&
+	// Other workflows share the Actions account. Require our full branch
+	// format and managed section even on subsequent readiness checks.
+	if r.client.actions != nil {
+		if _, ok := replaceSection(pr.Body, ""); !ok || !managedBranch.MatchString(branch) || branch == r.branch {
+			return false
+		}
+	}
+	return pr.User.isBot(r, bot) && pr.Head.Repo.ID == r.id && pr.Base.Repo.ID == r.id &&
 		pr.Head.Ref == branch && strings.HasPrefix(branch, branchPrefix) && pr.Base.Ref == r.branch && pr.Node != ""
 }
 
@@ -248,7 +264,7 @@ func (a *auth) beforeCreate(ctx context.Context, bot string, p Proposal) (Delive
 			return Delivery{}, err
 		}
 		for _, pr := range prs {
-			if pr.User.Login == bot && pr.urgent() == (p.Priority == "now") {
+			if pr.User.Login == bot && (a.client.actions == nil || pr.owned(a.Repo, bot, pr.Head.Ref)) && pr.urgent() == (p.Priority == "now") {
 				open++
 			}
 			match, err := a.equivalent(ctx, pr, p)

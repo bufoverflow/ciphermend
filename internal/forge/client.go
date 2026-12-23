@@ -60,10 +60,11 @@ func status(err error, code int) bool {
 }
 
 type Client struct {
-	appID int64
-	key   *rsa.PrivateKey
-	base  string
-	http  *http.Client
+	appID   int64
+	key     *rsa.PrivateKey
+	actions *actionsGrant
+	base    string
+	http    *http.Client
 	// Serialize publishers across Repo handles sharing this client. Distributed
 	// workers must also hold the controller's per-repository publication lease.
 	publish    [64]sync.Mutex
@@ -105,10 +106,14 @@ func New(appID int64, keyPEM []byte, baseURL string) (*Client, error) {
 	if key == nil || key.N.BitLen() < 2048 || key.Validate() != nil {
 		return nil, errors.New("invalid GitHub App RSA key")
 	}
-	return &Client{appID: appID, key: key, base: strings.TrimSuffix(baseURL, "/"), http: &http.Client{
+	return &Client{appID: appID, key: key, base: strings.TrimSuffix(baseURL, "/"), http: githubHTTP()}, nil
+}
+
+func githubHTTP() *http.Client {
+	return &http.Client{
 		Timeout:       90 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}
 }
 
 func (c *Client) jwt() (string, error) {
@@ -219,12 +224,21 @@ func (a *auth) graphql(ctx context.Context, query string, input any, out any) er
 
 func component(name string) bool { return name != "." && name != ".." && validName.MatchString(name) }
 
-func (c *Client) Installation(ctx context.Context, installationID, repoID int64, fullName string) (*Repo, error) {
+func repositoryName(fullName string) bool {
 	owner, name, ok := strings.Cut(fullName, "/")
-	if !ok || !component(owner) || !component(name) || installationID <= 0 || repoID <= 0 {
+	return ok && component(owner) && component(name)
+}
+
+func (c *Client) Installation(ctx context.Context, installationID, repoID int64, fullName string) (*Repo, error) {
+	if !repositoryName(fullName) || installationID <= 0 || repoID <= 0 {
 		return nil, errors.New("invalid GitHub repository identity")
 	}
 	r := &Repo{client: c, installation: installationID, id: repoID, name: fullName}
+	if c.actions != nil {
+		if err := r.verifyActionsScope(ctx); err != nil {
+			return nil, err
+		}
+	}
 	_, err := r.authorize(ctx, map[string]string{"metadata": "read"})
 	if err != nil {
 		return nil, err
@@ -241,6 +255,16 @@ func (r *Repo) authorize(ctx context.Context, permissions map[string]string) (*a
 // The visibility constraint belongs to a single operation. A simultaneous
 // public workflow using this Repo must never be able to relax the constraint.
 func (r *Repo) grant(ctx context.Context, permissions map[string]string, privateOnly bool) (*auth, error) {
+	if grant := r.client.actions; grant != nil {
+		if !grant.allows(r, permissions) {
+			return nil, ErrUnsupported
+		}
+		a := &auth{Repo: r, token: grant.token, privateOnly: privateOnly}
+		if err := a.identity(ctx); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
 	jwt, err := r.client.jwt()
 	if err != nil {
 		return nil, err
@@ -303,6 +327,9 @@ func (a *auth) identity(ctx context.Context) error {
 }
 
 func (c *Client) bot(ctx context.Context) (string, error) {
+	if c.actions != nil {
+		return actionsBot, nil
+	}
 	jwt, err := c.jwt()
 	if err != nil {
 		return "", err
