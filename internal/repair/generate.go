@@ -36,6 +36,11 @@ type Goal struct {
 	RequireModel bool   `json:"require_model,omitempty"`
 }
 
+const (
+	maxGoals       = 16
+	maxDigestBytes = 16 << 10
+)
+
 var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]{0,79}$`)
 var invalidGoal = errors.New("invalid generation contract")
 var goTagExport = regexp.MustCompile(`^[A-Z][a-zA-Z0-9_]{0,79}$`)
@@ -109,7 +114,7 @@ func LoadGoals(b []byte) ([]Goal, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	var goals []Goal
-	if d.Decode(&goals) != nil || len(goals) == 0 || len(goals) > 16 || d.Decode(new(any)) != io.EOF {
+	if d.Decode(&goals) != nil || len(goals) == 0 || len(goals) > maxGoals || d.Decode(new(any)) != io.EOF {
 		return nil, invalidGoal
 	}
 	seen := map[string]bool{}
@@ -135,7 +140,7 @@ func locateDigest(src []byte, g Goal) (site *digestSite) {
 			site = nil
 		}
 	}()
-	if len(src) > 16384 {
+	if len(src) > maxDigestBytes {
 		return nil
 	}
 	p, err := parser.ParseFile(nil, "", src, 0, parser.IsModule, parser.WithDisableSourceMaps)
@@ -331,13 +336,21 @@ func uniqueTSModule(dir *os.Root, name string) bool {
 	return true
 }
 
+func digestTestPath(name string) string {
+	return strings.TrimSuffix(name, ".mjs") + ".ciphermend.mjs"
+}
+
+func digestID(name string) string {
+	return "generated-" + Hash([]byte(name))[:24]
+}
+
 // Generate derives an edit from a typed goal, then relies on the isolated
 // worker to disprove the baseline and verify the candidate before publication.
 func Generate(root string, c config.Config, r *inventory.Report, existing []Candidate, goals []Goal) ([]Candidate, error) {
 	if len(goals) == 0 {
 		return existing, nil
 	}
-	if len(goals) > 16 {
+	if len(goals) > maxGoals {
 		return nil, invalidGoal
 	}
 	dir, err := os.OpenRoot(root)
@@ -381,7 +394,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			}
 			continue
 		}
-		test := strings.TrimSuffix(g.Path, ".mjs") + ".ciphermend.mjs"
+		test := digestTestPath(g.Path)
 		if g.PythonSource() {
 			test = pythonTestPath(g.Path)
 		} else if g.TypeScriptSource() {
@@ -395,7 +408,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 		if _, err := dir.Lstat(test); !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		data, ok := boundedSource(dir, g.Path, 16384)
+		data, ok := boundedSource(dir, g.Path, maxDigestBytes)
 		if !ok || Hash(data) != g.SHA {
 			continue
 		}
@@ -429,7 +442,7 @@ func Generate(root string, c config.Config, r *inventory.Report, existing []Cand
 			v := scan.Assess(0, 0, 0)
 			hints = &v
 		}
-		f := inventory.Finding{ID: "generated-" + Hash([]byte(g.Path))[:24], RuleID: "digest-contract", Mechanism: "generated-repair", Scope: "integration", Path: g.Path,
+		f := inventory.Finding{ID: digestID(g.Path), RuleID: "digest-contract", Mechanism: "generated-repair", Scope: "integration", Path: g.Path,
 			Title: "Respect the byte range in " + g.Export, Description: "Preserve the declared " + g.Algorithm + " digest and " + g.Encoding + " encoding for Uint8Array views.",
 			Evidence: "Compare three bounded views against independently computed standard-library digests, including an empty view."}
 		if py != nil {
