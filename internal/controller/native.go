@@ -154,7 +154,13 @@ func (s *Service) runActions(ctx context.Context, cp *checkpoint, out io.Writer)
 	fmt.Fprintf(out, "Ciphermend %s at %s. Inspected %d files, found %d cryptographic uses and considered %d repairs.\n", st.Status, s.nativeSHA, st.Report.Coverage.Completed, len(st.Report.Uses), len(st.Records))
 	pending := false
 	for _, rec := range st.Records {
-		fmt.Fprintf(out, "Repair %s. PR #%d, validation passed %t, model %s, contract %s.\n", rec.State, rec.Delivery.Number, rec.Validation != nil && rec.Validation.Passed, rec.ModelState, rec.ContractReview)
+		destination := "No PR"
+		if rec.Delivery.Number > 0 {
+			destination = fmt.Sprintf("PR #%d", rec.Delivery.Number)
+		} else if rec.Delivery.State == "pending-pr" {
+			destination = "Pending PR at commit " + rec.Delivery.Head
+		}
+		fmt.Fprintf(out, "Repair %s. %s, validation passed %t, model %s, contract %s.\n\n", rec.State, destination, rec.Validation != nil && rec.Validation.Passed, rec.ModelState, rec.ContractReview)
 		pending = pending || rec.ChargePending || rec.ModelState == "provider_unavailable"
 	}
 	limit, _ := st.Config.Budget.Monthly.Nanos()

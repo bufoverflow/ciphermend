@@ -48,6 +48,8 @@ gh run list --workflow ciphermend-prs.yml --limit 3
 
 Read the job summary for coverage, repairs, PR numbers and spend. Subsequent manual runs use `gh workflow run ciphermend-prs.yml`. Repeat runs reuse settled model decisions and reconcile existing PRs. Repository CI on a new bot PR [can require a maintainer to approve the workflow run](https://docs.github.com/en/actions/concepts/security/github_token).
 
+If GitHub returns 403 after creating a branch, the summary shows a pending PR commit. Check the Actions setting in step 2 and rerun without initialization. Leave the repair branch untouched. Ciphermend validates it again and stops if someone changed the head.
+
 ## What creates a PR
 
 * In a private repository, Ciphermend can infer a candidate from a standalone Node.js `.mjs` helper that hashes a Uint8Array's entire backing buffer. It retains the algorithm and encoding. A model must propose a checked operation and pass a separate contract review when enabled. The job verifies a failing baseline, passing regression, unchanged ordinary suite and cost measurements. The PR stays **draft** because callers might intend to hash the entire buffer. Confirm that behavior before marking it ready.

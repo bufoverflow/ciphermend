@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -81,6 +82,27 @@ func (a *auth) recoveryBase(ctx context.Context, sha, bot string, p Proposal, pr
 	parent := result.Parents[0].SHA
 	if result.Committer.isBot(a.Repo, bot) && parent == p.BaseSHA {
 		return parent, nil
+	}
+	// A repository can allow branch creation while denying Actions-created
+	// PRs. GitHub signs these commits as web-flow. Require the latest ref
+	// activity as independent evidence of who actually created the branch.
+	// Publish also reconstructs the full tree, including on an older base.
+	if a.client.actions != nil && pr.Number == 0 && p.ExpectedHead == "" &&
+		result.Committer.Login == "web-flow" && result.Author.isBot(a.Repo, bot) {
+		ref := "refs/heads/" + p.branch()
+		var events []struct {
+			Kind               string `json:"activity_type"`
+			Ref, Before, After string
+			Actor              account
+		}
+		if err := a.rest(ctx, "GET", "/activity?ref="+url.QueryEscape(ref)+"&direction=desc&per_page=1", nil, &events); err != nil {
+			return "", err
+		}
+		if len(events) == 1 && events[0].Ref == ref && events[0].Kind == "branch_creation" &&
+			events[0].Before == absent && events[0].After == sha && events[0].Actor.isBot(a.Repo, bot) {
+			return parent, nil
+		}
+		return "", nil
 	}
 	// For GitHub-signed commits the committer can be web-flow. Neither that
 	// signature nor a matching author alone proves who updated the branch.

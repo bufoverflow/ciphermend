@@ -253,7 +253,7 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 			st.Records[rec.Key] = rec
 			continue
 		}
-		if prior.State == "ready-for-review" || prior.State == "investigation-draft" || prior.State == "closed" && rec.Recreate {
+		if prior.State == "ready-for-review" || prior.State == "investigation-draft" || prior.State == "pending-pr" || prior.State == "closed" && rec.Recreate {
 			rec.Delivery = prior
 		}
 		if p.Policy != nil && rec.Priority == "planned" && prior.Number == 0 && now.Before(rec.FirstSeen.AddDate(0, 0, c.CooldownDays)) {
@@ -462,7 +462,10 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 			rec.Delivery.State = "investigation-draft"
 		}
 		rec.Recreate = false
-		d, err := repo.Publish(ctx, forge.Proposal{PrivateOnly: privateOnly, Priority: rec.Priority, CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.UpdateLimit(f.Path, rec.Priority), ExpectedHead: rec.Delivery.Head, ReleaseNotes: rec.Notes})
+		d, err := repo.Publish(ctx, forge.Proposal{PrivateOnly: privateOnly, Priority: rec.Priority, CoreApproved: approved, Key: p.Key(), Title: f.Title, Body: body, BaseSHA: st.SHA, Scope: f.Scope, Package: f.Package, Fixed: f.Fixed, Files: files, Ready: ready, OpenLimit: c.UpdateLimit(f.Path, rec.Priority), ExpectedHead: rec.Delivery.Head, PendingPR: rec.Delivery.State == "pending-pr", ReleaseNotes: rec.Notes})
+		if err != nil && s.nativeSHA != "" && d.State == "pending-pr" {
+			rec.Delivery = d
+		}
 		if err == nil {
 			rec.Delivery = d
 			rec.State = d.State

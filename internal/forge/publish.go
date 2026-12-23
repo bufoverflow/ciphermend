@@ -18,9 +18,9 @@ func (r *Repo) publicationGrant(ctx context.Context, privateOnly bool) (*auth, e
 	return r.grant(ctx, map[string]string{"contents": "write", "pull_requests": "write", "checks": "write"}, privateOnly)
 }
 
-// Publish serializes local mutations. Persist the Head only for successful
-// ready-for-review and investigation-draft deliveries. Observing a foreign or
-// human-owned head never grants a lease to replace it.
+// Publish serializes local mutations. A pending-pr delivery is also a lease,
+// returned with an error when branch creation succeeded but opening the PR
+// failed. Observing a foreign head never grants a lease to replace it.
 func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 	if err := p.validate(); err != nil {
 		return Delivery{}, err
@@ -48,7 +48,7 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 		return pr.delivery("closed"), nil
 	}
 	if pr.Number == 0 {
-		if p.ExpectedHead != "" {
+		if p.ExpectedHead != "" && !p.PendingPR || p.PendingPR && (r.client.actions == nil || !commitID.MatchString(p.ExpectedHead)) {
 			return Delivery{}, ErrStale
 		}
 		d, err := a.beforeCreate(ctx, bot, p)
@@ -67,6 +67,9 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 	}
 	if pr.Number != 0 && old != pr.Head.SHA {
 		return Delivery{}, ErrStale
+	}
+	if p.PendingPR && old != p.ExpectedHead {
+		return Delivery{State: "human-adopted"}, nil
 	}
 	replay := old != absent && old != p.ExpectedHead
 	var priorBase string
@@ -140,6 +143,9 @@ func (r *Repo) Publish(ctx context.Context, p Proposal) (Delivery, error) {
 	if pr.Number == 0 {
 		body := map[string]any{"title": p.title(), "body": p.section(), "head": branch, "base": r.branch, "draft": true}
 		if err := a.rest(ctx, "POST", "/pulls", body, &pr); err != nil {
+			if r.client.actions != nil {
+				return Delivery{State: "pending-pr", Head: head}, err
+			}
 			return Delivery{}, err
 		}
 		if pr.Number <= 0 {

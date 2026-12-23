@@ -173,3 +173,103 @@ func TestActionsLimitIgnoresOtherWorkflows(t *testing.T) {
 		t.Fatal("unrelated automation counted", d.State, err)
 	}
 }
+
+func TestActionsResumeAfterForbiddenPull(t *testing.T) {
+	for _, scenario := range []string{"resume", "edited", "deleted", "missing lease"} {
+		t.Run(scenario, func(t *testing.T) {
+			g := &github{t: t, actions: true}
+			blocked := true
+			repo := actionsRepo(t, func(w http.ResponseWriter, r *http.Request) {
+				if blocked && r.Method == "POST" && r.URL.Path == "/pulls" {
+					w.WriteHeader(403)
+					return
+				}
+				g.handle(w, r)
+			})
+			p := proposal()
+			d, e := repo.Publish(t.Context(), p)
+			if !status(e, 403) || d.State != "pending-pr" || d.Head != headSHA || g.created != 0 || g.pushed != 1 {
+				t.Fatal(d, e)
+			}
+			blocked = false
+			p.PendingPR = true
+			p.ExpectedHead = d.Head
+			switch scenario {
+			case "edited":
+				g.head = humanSHA
+			case "deleted":
+				g.head = ""
+			case "missing lease":
+				p.ExpectedHead = ""
+			}
+			d, e = repo.Publish(t.Context(), p)
+			if scenario == "resume" {
+				if e != nil || d.Number != 4 || g.created != 1 || g.pushed != 1 {
+					t.Fatal(d, e)
+				}
+			} else if g.pushed != 1 || g.created != 0 || e == nil && d.State != "human-adopted" {
+				t.Fatal("resumed foreign head", d, e)
+			}
+		})
+	}
+}
+
+func TestActionsResumeSignedBranchBeforePull(t *testing.T) {
+	for _, scenario := range []string{"valid", "wrong branch", "wrong actor", "wrong transition", "wrong sha", "prior activity", "wrong tree", "wrong owner", "missing activity"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := proposal()
+			g := &github{t: t, actions: true, head: headSHA}
+			repo := actionsRepo(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /commits/" + headSHA:
+					id := actionsBotID
+					if scenario == "wrong owner" {
+						id++
+					}
+					fmt.Fprintf(w, `{"sha":%q,"author":{"login":"github-actions[bot]","id":%d,"type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"message":%q,"verification":{"verified":true}},"parents":[{"sha":%q}]}`, headSHA, id, p.message(), baseSHA)
+					return
+				case "GET /activity":
+					q := r.URL.Query()
+					ref, kind, id, after, before := "refs/heads/"+p.branch(), "branch_creation", actionsBotID, headSHA, absent
+					if q.Get("ref") != ref || q.Get("per_page") != "1" || q.Get("direction") != "desc" || q.Get("activity_type") != "" {
+						t.Fatal("did not request latest branch activity")
+					}
+					switch scenario {
+					case "wrong branch":
+						ref += "2"
+					case "wrong actor":
+						id++
+					case "wrong transition":
+						kind = "force_push"
+					case "wrong sha":
+						after = humanSHA
+					case "prior activity":
+						before = baseSHA
+					case "missing activity":
+						fmt.Fprint(w, "[]")
+						return
+					}
+					fmt.Fprintf(w, `[{"ref":%q,"activity_type":%q,"before":%q,"after":%q,"actor":{"login":"github-actions[bot]","id":%d,"type":"Bot"}}]`, ref, kind, before, after, id)
+					return
+				case "GET /git/commits/" + headSHA:
+					if scenario == "wrong tree" {
+						fmt.Fprintf(w, `{"sha":%q,"parents":[{"sha":%q}],"tree":{"sha":%q}}`, headSHA, baseSHA, humanSHA)
+						return
+					}
+				}
+				g.handle(w, r)
+			})
+			d, e := repo.Publish(t.Context(), p)
+			if e != nil || g.pushed != 0 {
+				t.Fatal(d, e)
+			}
+			if scenario == "valid" {
+				if d.Number != 4 || g.created != 1 {
+					t.Fatal("could not resume exact signed branch", d)
+				}
+			} else if d.State != "human-adopted" || g.created != 0 {
+				t.Fatal("reused foreign branch", d)
+			}
+		})
+	}
+}
