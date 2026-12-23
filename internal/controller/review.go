@@ -50,6 +50,9 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	if err != nil {
 		return err
 	}
+	if s.nativeSHA != "" && sha != s.nativeSHA {
+		return forge.ErrStale
+	}
 	if !s.live(st) {
 		return errRevoked
 	}
@@ -124,6 +127,12 @@ func (s *Service) review(ctx context.Context, g Grant, st *State) (problem error
 	candidates, err := repair.Plan(root, c, &report, g.recipes)
 	if err != nil {
 		return err
+	}
+	if s.nativeSHA != "" {
+		g.goals, err = repair.DiscoverDigestGoals(root, c, &report, g.Profile != "offline")
+		if err != nil {
+			return err
+		}
 	}
 	candidates, err = repair.Generate(root, c, &report, candidates, g.goals)
 	if err != nil {
@@ -545,6 +554,15 @@ func (s *Service) process(ctx context.Context, g Grant, st *State, repo Remote, 
 	if reason := p.Hold(result); reason != "" {
 		rec.Reason = reason
 		rec.State = "needs-review"
+		if !c.PRs.Drafts {
+			return nil
+		}
+		return publish(resultFiles, false)
+	}
+	if s.nativeSHA != "" && p.Goal != nil {
+		// Tests establish behavior but cannot establish caller intent.
+		rec.State = "needs-review"
+		rec.Reason = "Confirm that callers intend to hash the selected bytes. Ciphermend inferred this contract from the helper."
 		if !c.PRs.Drafts {
 			return nil
 		}

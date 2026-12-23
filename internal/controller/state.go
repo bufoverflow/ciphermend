@@ -81,6 +81,8 @@ type Remote interface {
 	Dispatch(context.Context, string, string, map[string]string) (int64, error)
 }
 type Service struct {
+	nativeSHA   string
+	beforeSend  func(context.Context) error
 	readers     map[int64]string
 	DB          *bolt.DB
 	C           Settings
@@ -271,6 +273,10 @@ func (s *Service) Init(client *forge.Client) error {
 	for _, g := range s.C.Grants {
 		g.cache = new(inventory.SourceCache)
 		g.token = os.Getenv(g.TokenEnv)
+		if s.nativeSHA != "" {
+			// The one-shot runner never serves HTTP or exposes an API token.
+			g.token = repair.ID()
+		}
 		if g.ID <= 0 || g.Installation <= 0 || g.Profile == "" || strings.Count(g.Name, "/") != 1 || len(g.token) < 24 || tokens[g.token] || s.Grants[g.ID].ID != 0 {
 			return errors.New("invalid or duplicate repository grant or missing unique API token")
 		}

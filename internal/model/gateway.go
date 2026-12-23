@@ -262,6 +262,9 @@ type Gateway struct {
 	Profile Profile
 	Token   string
 	Client  *http.Client
+	// Disposable runners must persist the reservation outside the job
+	// before transmitting a request. Replays never invoke this hook.
+	BeforeSend func(context.Context) error
 }
 type Request struct {
 	Operation   string          `json:"operation_id"`
@@ -377,6 +380,9 @@ func (g Gateway) Review(ctx context.Context, id, limit int64, opID string, metad
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	// A non-replayable body prevents automatic replay on a broken pooled connection.
 	req.GetBody = nil
+	if g.BeforeSend != nil && g.BeforeSend(ctx) != nil {
+		return reply, ErrPending
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return reply, ErrPending

@@ -68,7 +68,7 @@ func (s *Service) modelReview(ctx context.Context, g Grant, st *State, target *r
 	} else if required {
 		data = p.Signature.Metadata()
 	}
-	gateway := model.Gateway{Ledger: model.Ledger{DB: s.DB}, Profile: profile, Token: g.providerToken, Client: s.ModelClient}
+	gateway := model.Gateway{Ledger: model.Ledger{DB: s.DB}, Profile: profile, Token: g.providerToken, Client: s.ModelClient, BeforeSend: s.beforeSend}
 	limit, _ := st.Config.Budget.Monthly.Nanos()
 	key := reviewKey(g, profile, st, p, data)
 	response, err := gateway.Review(ctx, g.ID, limit, key, data)
