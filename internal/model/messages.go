@@ -39,10 +39,14 @@ func (p Profile) messagesRequest(data []byte, prompt string) ([]byte, error) {
 		// requests to a model's minimum prefix length.
 		system["cache_control"] = map[string]string{"type": "ephemeral", "ttl": "5m"}
 	}
-	body, err := json.Marshal(map[string]any{
+	req := map[string]any{
 		"model": p.Name, "max_tokens": p.Messages.MaxCompletion, "stream": false,
 		"system": []any{system}, "messages": []chatMessage{{Role: "user", Content: string(data)}},
-	})
+	}
+	if p.Messages.StandardOnly {
+		req["service_tier"] = "standard_only"
+	}
+	body, err := json.Marshal(req)
 	if err != nil || int64(len(body))+256 > p.Messages.MaxPrompt {
 		return nil, errors.New("prompt exceeds operator bound")
 	}
@@ -66,7 +70,7 @@ type messagesUsage struct {
 
 func (p MessagesPricing) cost(u messagesUsage, r *TokenReceipt) (int64, bool) {
 	if u.Input == nil || u.Output == nil || len(u.Iterations) > 0 ||
-		u.Tier != "" && u.Tier != "standard" || u.Speed != "" && u.Speed != "standard" {
+		(p.StandardOnly || u.Tier != "") && u.Tier != "standard" || u.Speed != "" && u.Speed != "standard" {
 		return 0, false
 	}
 	for _, n := range u.ToolUse {

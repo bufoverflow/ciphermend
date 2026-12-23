@@ -20,6 +20,7 @@ type ChatPricing struct {
 	PromptNanos     int64 `json:"prompt_nanos_per_token"`
 	CompletionNanos int64 `json:"completion_nanos_per_token"`
 	Enforced        bool  `json:"enforced_token_only_billing"`
+	StandardOnly    bool  `json:"standard_tier_only,omitempty"`
 }
 
 type TokenReceipt struct {
@@ -132,13 +133,19 @@ type chatRequest struct {
 	Completion int64         `json:"max_completion_tokens"`
 	Stream     bool          `json:"stream"`
 	Store      bool          `json:"store"`
+	Tier       string        `json:"service_tier,omitempty"`
 }
 
 func (p Profile) chatRequest(data []byte, prompt string) ([]byte, error) {
-	body, err := json.Marshal(chatRequest{Model: p.Name, Completion: p.Chat.MaxCompletion, Messages: []chatMessage{
+	req := chatRequest{Model: p.Name, Completion: p.Chat.MaxCompletion, Messages: []chatMessage{
 		{Role: "system", Content: prompt},
 		{Role: "user", Content: string(data)},
-	}})
+	}}
+	if p.Chat.StandardOnly {
+		// Omitting this lets a project-wide priority setting override pricing.
+		req.Tier = "default"
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +160,7 @@ func (p Profile) chatRequest(data []byte, prompt string) ([]byte, error) {
 func (p Profile) chatResponse(operation string, data []byte) (Response, *TokenReceipt, error) {
 	var wire struct {
 		ID, Model string
+		Tier      string `json:"service_tier"`
 		Usage     struct {
 			Prompt     *int64 `json:"prompt_tokens"`
 			Completion *int64 `json:"completion_tokens"`
@@ -167,7 +175,8 @@ func (p Profile) chatResponse(operation string, data []byte) (Response, *TokenRe
 			}
 		}
 	}
-	if json.Unmarshal(data, &wire) != nil || !operationID.MatchString(wire.ID) || wire.Model != p.Name {
+	if json.Unmarshal(data, &wire) != nil || !operationID.MatchString(wire.ID) || wire.Model != p.Name ||
+		p.Chat.StandardOnly && wire.Tier != "default" {
 		return Response{}, nil, ErrPending
 	}
 	u := wire.Usage
